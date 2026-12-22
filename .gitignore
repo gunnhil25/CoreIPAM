@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+.venv/
+backend/.venv/
+backend/data/
+data/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
+.env
+*.tsbuildinfo

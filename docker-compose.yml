@@ -1,0 +1,21 @@
+services:
+  coreipam:
+    image: ghcr.io/gunnhil25/coreipam:latest
+    container_name: coreipam
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - COREIPAM_DB_PATH=/data/coreipam.db
+      # Optional: set a fixed JWT signing secret (otherwise auto-generated in /data/.secret_key)
+      # - COREIPAM_SECRET_KEY=change-me-to-a-long-random-string
+      # Optional: disable built-in auth if using Authelia/Authentik/Tailscale only
+      # - COREIPAM_AUTH_ENABLED=true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
