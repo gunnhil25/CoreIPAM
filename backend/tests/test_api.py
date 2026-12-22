@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+
+def test_health_and_dashboard(client):
+    r = client.get("/api/v1/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+    d = client.get("/api/v1/dashboard")
+    assert d.status_code == 200
+    assert d.json()["total_sites"] == 0
+
+
+def test_cidr_overlap_and_ip_validation(client):
+    s1 = client.post("/api/v1/sites", json={"name": "Site A"}).json()
+    s2 = client.post("/api/v1/sites", json={"name": "Site B"}).json()
+
+    sub1 = client.post("/api/v1/subnets", json={
+        "cidr": "10.0.0.0/24",
+        "site_id": s1["id"],
+        "gateway_ip": "10.0.0.1",
+        "dhcp_start": "10.0.0.100",
+        "dhcp_end": "10.0.0.200",
+    })
+    assert sub1.status_code == 201
+    sub1_id = sub1.json()["id"]
+    assert sub1.json()["total_usable"] == 254
+    assert sub1.json()["next_available_ip"] == "10.0.0.2"
+
+    # Overlapping CIDR in same site rejected
+    overlap = client.post("/api/v1/subnets", json={"cidr": "10.0.0.128/25", "site_id": s1["id"]})
+    assert overlap.status_code == 409
+
+    # Same CIDR in different site allowed
+    other_site_sub = client.post("/api/v1/subnets", json={"cidr": "10.0.0.0/24", "site_id": s2["id"]})
+    assert other_site_sub.status_code == 201
+
+    # IP outside subnet rejected
+    bad_ip = client.post("/api/v1/ips", json={"ip_address": "10.0.1.5", "subnet_id": sub1_id})
+    assert bad_ip.status_code == 400
+
+    # Valid IP accepted and updates next_available_ip
+    good_ip = client.post("/api/v1/ips", json={
+        "ip_address": "10.0.0.2",
+        "subnet_id": sub1_id,
+        "status": "static",
+        "hostname": "gw2.lan",
+    })
+    assert good_ip.status_code == 201
+
+    grid = client.get(f"/api/v1/subnets/{sub1_id}/grid?page=0")
+    assert grid.status_code == 200
+    body = grid.json()
+    assert len(body["slots"]) == 256
+    assert body["subnet"]["next_available_ip"] == "10.0.0.3"
+    assert body["slots"][0]["status"] == "network"
+    assert body["slots"][1]["status"] == "gateway"
+    assert body["slots"][2]["status"] == "static"
+    assert body["slots"][100]["status"] == "dhcp_pool"
+    assert body["slots"][255]["status"] == "broadcast"
+
+
+def test_rack_u_overlap_validation(client):
+    site = client.post("/api/v1/sites", json={"name": "Lab"}).json()
+    rack = client.post("/api/v1/racks", json={"name": "R1", "site_id": site["id"], "total_u_height": 12}).json()
+
+    d1 = client.post("/api/v1/devices", json={
+        "name": "srv-1",
+        "role": "server",
+        "site_id": site["id"],
+        "rack_id": rack["id"],
+        "rack_u_position": 5,
+        "rack_u_height": 2,
+    })
+    assert d1.status_code == 201
+
+    # Overlap U6-U7 with U5-U6
+    d2 = client.post("/api/v1/devices", json={
+        "name": "srv-2",
+        "role": "server",
+        "site_id": site["id"],
+        "rack_id": rack["id"],
+        "rack_u_position": 6,
+        "rack_u_height": 2,
+    })
+    assert d2.status_code == 409
+
+    # Out of range
+    d3 = client.post("/api/v1/devices", json={
+        "name": "srv-3",
+        "role": "server",
+        "site_id": site["id"],
+        "rack_id": rack["id"],
+        "rack_u_position": 12,
+        "rack_u_height": 2,
+    })
+    assert d3.status_code == 400
+
+    elev = client.get(f"/api/v1/racks/{rack['id']}/elevation")
+    assert elev.status_code == 200
+    assert len(elev.json()["devices"]) == 1
+
+
+def test_seed_topology_search_and_backup_roundtrip(client):
+    seed = client.post("/api/v1/seed/homelab")
+    assert seed.status_code == 200
+    assert seed.json()["seeded"]["sites"] == 2
+
+    # Topology physical & logical
+    phys = client.get("/api/v1/topology?mode=physical")
+    assert phys.status_code == 200
+    assert len(phys.json()["nodes"]) > 0
+    scope = phys.json()["scope_key"]
+
+    save = client.put("/api/v1/topology/layout", json={
+        "mode": "physical",
+        "scope_key": scope,
+        "positions": [{"node_id": phys.json()["nodes"][0]["id"], "x": 123.5, "y": 456.5}],
+    })
+    assert save.status_code == 200
+    assert save.json()["saved"] == 1
+
+    phys2 = client.get("/api/v1/topology?mode=physical")
+    assert phys2.json()["has_saved_layout"] is True
+
+    reset = client.delete(f"/api/v1/topology/layout?mode=physical&scope_key={scope}")
+    assert reset.status_code == 200
+
+    logi = client.get("/api/v1/topology?mode=logical")
+    assert logi.status_code == 200
+    assert any(n["type"] == "groupNode" for n in logi.json()["nodes"])
+
+    # Search
+    srch = client.get("/api/v1/search?q=10.10.30")
+    assert srch.status_code == 200
+    assert len(srch.json()["results"]) >= 1
+
+    # Export & import round-trip
+    exported = client.get("/api/v1/backup/export")
+    assert exported.status_code == 200
+    assert "attachment;" in exported.headers.get("content-disposition", "")
+    payload = exported.json()
+    assert payload["schema_version"] == "coreipam-v1"
+    assert len(payload["data"]["devices"]) == 11
+
+    imported = client.post("/api/v1/backup/import", json=payload)
+    assert imported.status_code == 200
+    assert imported.json()["restored"]["devices"] == 11
+
+    # Verify primary_ip_id preserved
+    devices = client.get("/api/v1/devices").json()
+    udm = next(d for d in devices if d["name"] == "udm-pro")
+    assert udm["primary_ip_address"] == "10.10.10.1"
+
+
+def test_auth_setup_login_and_rbac(anon_client):
+    # Unauthenticated access to protected endpoints rejected
+    assert anon_client.get("/api/v1/dashboard").status_code == 401
+    assert anon_client.get("/api/v1/auth/status").json() == {"auth_enabled": True, "needs_setup": True}
+
+    # First-run setup creates admin
+    setup = anon_client.post(
+        "/api/v1/auth/setup",
+        json={"username": "rootadmin", "password": "StrongPassword1!", "full_name": "Root Admin"},
+    )
+    assert setup.status_code == 201
+    admin_token = setup.json()["access_token"]
+    assert anon_client.get("/api/v1/auth/status").json() == {"auth_enabled": True, "needs_setup": False}
+
+    # Second setup attempt rejected
+    setup2 = anon_client.post("/api/v1/auth/setup", json={"username": "hacker", "password": "StrongPassword1!"})
+    assert setup2.status_code == 403
+
+    # Wrong password rejected
+    assert anon_client.post("/api/v1/auth/login", json={"username": "rootadmin", "password": "wrong"}).status_code == 401
+
+    # Valid login & /me
+    login = anon_client.post("/api/v1/auth/login", json={"username": "rootadmin", "password": "StrongPassword1!"})
+    assert login.status_code == 200
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    assert anon_client.get("/api/v1/auth/me", headers=admin_headers).json()["username"] == "rootadmin"
+
+    # Change password
+    cp = anon_client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "StrongPassword1!", "new_password": "NewPassword456!"},
+        headers=admin_headers,
+    )
+    assert cp.status_code == 200
+    assert anon_client.post("/api/v1/auth/login", json={"username": "rootadmin", "password": "NewPassword456!"}).status_code == 200
+
+    # Admin creates viewer & editor
+    viewer = anon_client.post(
+        "/api/v1/users",
+        json={"username": "viewer1", "password": "ViewerPassword1!", "role": "viewer"},
+        headers=admin_headers,
+    )
+    assert viewer.status_code == 201
+    viewer_id = viewer.json()["id"]
+
+    editor = anon_client.post(
+        "/api/v1/users",
+        json={"username": "editor1", "password": "EditorPassword1!", "role": "editor"},
+        headers=admin_headers,
+    )
+    assert editor.status_code == 201
+
+    v_token = anon_client.post("/api/v1/auth/login", json={"username": "viewer1", "password": "ViewerPassword1!"}).json()["access_token"]
+    e_token = anon_client.post("/api/v1/auth/login", json={"username": "editor1", "password": "EditorPassword1!"}).json()["access_token"]
+    v_headers = {"Authorization": f"Bearer {v_token}"}
+    e_headers = {"Authorization": f"Bearer {e_token}"}
+
+    # Viewer can read but cannot write
+    assert anon_client.get("/api/v1/sites", headers=v_headers).status_code == 200
+    assert anon_client.post("/api/v1/sites", json={"name": "Nope"}, headers=v_headers).status_code == 403
+
+    # Editor can write sites but cannot manage users
+    assert anon_client.post("/api/v1/sites", json={"name": "Editor Site"}, headers=e_headers).status_code == 201
+    assert anon_client.get("/api/v1/users", headers=e_headers).status_code == 403
+
+    # Last active admin protection (cannot demote/deactivate/delete self)
+    admin_id = setup.json()["user"]["id"]
+    assert anon_client.put(f"/api/v1/users/{admin_id}", json={"role": "viewer"}, headers=admin_headers).status_code == 400
+    assert anon_client.put(f"/api/v1/users/{admin_id}", json={"is_active": False}, headers=admin_headers).status_code == 400
+    assert anon_client.delete(f"/api/v1/users/{admin_id}", headers=admin_headers).status_code == 400
+
+    # Admin can delete viewer
+    assert anon_client.delete(f"/api/v1/users/{viewer_id}", headers=admin_headers).status_code == 204
+
+
+def test_access_url_normalization_and_roundtrip(client):
+    site = client.post("/api/v1/sites", json={"name": "URL Lab"}).json()
+    sub = client.post("/api/v1/subnets", json={"cidr": "10.20.0.0/24", "site_id": site["id"]}).json()
+
+    # Unsafe scheme rejected
+    bad = client.post(
+        "/api/v1/ips",
+        json={"ip_address": "10.20.0.10", "subnet_id": sub["id"], "access_url": "javascript:alert(1)"},
+    )
+    assert bad.status_code == 400
+
+    # Bare host:port auto-prefixed with http://
+    good = client.post(
+        "/api/v1/ips",
+        json={"ip_address": "10.20.0.10", "subnet_id": sub["id"], "access_url": "10.20.0.10:8080/admin"},
+    )
+    assert good.status_code == 201
+    assert good.json()["access_url"] == "http://10.20.0.10:8080/admin"
+
+    # Present in subnet grid
+    grid = client.get(f"/api/v1/subnets/{sub['id']}/grid?page=0").json()
+    assert grid["slots"][10]["access_url"] == "http://10.20.0.10:8080/admin"
+
+    # Preserved across backup export/import
+    exported = client.get("/api/v1/backup/export").json()
+    assert client.post("/api/v1/backup/import", json=exported).status_code == 200
+    ips = client.get("/api/v1/ips").json()
+    assert ips[0]["access_url"] == "http://10.20.0.10:8080/admin"
+
+
+def test_csv_exports_and_server_snapshots(client):
+    assert client.post("/api/v1/seed/homelab").status_code == 200
+
+    # CSV exports
+    for entity in ("ips", "devices", "subnets"):
+        resp = client.get(f"/api/v1/backup/export/csv?entity={entity}")
+        assert resp.status_code == 200
+        assert "text/csv" in resp.headers.get("content-type", "")
+        assert "attachment;" in resp.headers.get("content-disposition", "")
+        assert len(resp.text.splitlines()) >= 2
+
+    # Snapshot create / list / download / restore / delete
+    snap = client.post("/api/v1/backup/snapshots")
+    assert snap.status_code == 200
+    fname = snap.json()["filename"]
+    assert snap.json()["device_count"] == 11
+
+    listed = client.get("/api/v1/backup/snapshots")
+    assert listed.status_code == 200
+    assert any(s["filename"] == fname for s in listed.json())
+
+    dl = client.get(f"/api/v1/backup/snapshots/{fname}")
+    assert dl.status_code == 200
+    assert dl.json()["schema_version"] == "coreipam-v1"
+
+    restored = client.post(f"/api/v1/backup/snapshots/{fname}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["restored"]["devices"] == 11
+
+    # Path traversal rejected
+    assert client.get("/api/v1/backup/snapshots/..%2Fsecret.json").status_code in (400, 404)
+    assert client.delete("/api/v1/backup/snapshots/bad..file.txt").status_code == 400
+
+    deleted = client.delete(f"/api/v1/backup/snapshots/{fname}")
+    assert deleted.status_code == 200
+
+
+
