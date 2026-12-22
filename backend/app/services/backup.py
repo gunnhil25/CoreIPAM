@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session, joinedload
+
+from app.config import settings
+from app.models import (
+    Device,
+    IPAddress,
+    Link,
+    Rack,
+    Site,
+    Subnet,
+    TopologyLayout,
+    VLAN,
+    VPN,
+    WirelessSSID,
+    link_tagged_vlans,
+    wireless_ssid_aps,
+)
+from app.services.audit import log_change
+from app.services.ipam import compute_subnet_read
+
+SAFE_FILENAME_RE = re.compile(r"^[a-zA-Z0-9._-]+\.json$")
+
+
+def _backup_dir() -> Path:
+    d = Path(settings.db_path).resolve().parent / "backups"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _safe_snapshot_path(filename: str) -> Path:
+    if not SAFE_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Invalid snapshot filename.")
+    root = _backup_dir().resolve()
+    target = (root / filename).resolve()
+    if root not in target.parents:
+        raise HTTPException(status_code=400, detail="Invalid snapshot path.")
+    return target
+
+
+def export_backup(db: Session) -> dict[str, Any]:
+    sites = [
+        {"id": s.id, "name": s.name, "location": s.location, "description": s.description}
+        for s in db.query(Site).order_by(Site.id).all()
+    ]
+    racks = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "site_id": r.site_id,
+            "total_u_height": r.total_u_height,
+            "description": r.description,
+        }
+        for r in db.query(Rack).order_by(Rack.id).all()
+    ]
+    vlans = [
+        {
+            "id": v.id,
+            "vlan_id": v.vlan_id,
+            "name": v.name,
+            "description": v.description,
+            "site_id": v.site_id,
+            "color": v.color,
+        }
+        for v in db.query(VLAN).order_by(VLAN.id).all()
+    ]
+    subnets = [
+        {
+            "id": s.id,
+            "cidr": s.cidr,
+            "site_id": s.site_id,
+            "vlan_id": s.vlan_id,
+            "gateway_ip": s.gateway_ip,
+            "dhcp_start": s.dhcp_start,
+            "dhcp_end": s.dhcp_end,
+            "status": s.status,
+            "description": s.description,
+        }
+        for s in db.query(Subnet).order_by(Subnet.id).all()
+    ]
+    devices = [
+        {
+            "id": d.id,
+            "name": d.name,
+            "role": d.role,
+            "manufacturer": d.manufacturer,
+            "model": d.model,
+            "serial_number": d.serial_number,
+            "site_id": d.site_id,
+            "rack_id": d.rack_id,
+            "rack_u_position": d.rack_u_position,
+            "rack_u_height": d.rack_u_height,
+            "primary_ip_id": d.primary_ip_id,
+            "management_url": d.management_url,
+            "parent_device_id": d.parent_device_id,
+            "notes": d.notes,
+        }
+        for d in db.query(Device).order_by(Device.id).all()
+    ]
+    ips = [
+        {
+            "id": i.id,
+            "ip_address": i.ip_address,
+            "ip_int": i.ip_int,
+            "subnet_id": i.subnet_id,
+            "status": i.status,
+            "hostname": i.hostname,
+            "mac_address": i.mac_address,
+            "device_id": i.device_id,
+            "interface_name": i.interface_name,
+            "access_url": i.access_url,
+            "description": i.description,
+        }
+        for i in db.query(IPAddress).order_by(IPAddress.id).all()
+    ]
+    links = [
+        {
+            "id": lk.id,
+            "source_device_id": lk.source_device_id,
+            "source_interface": lk.source_interface,
+            "target_device_id": lk.target_device_id,
+            "target_interface": lk.target_interface,
+            "link_type": lk.link_type,
+            "speed": lk.speed,
+            "untagged_vlan_id": lk.untagged_vlan_id,
+            "tagged_vlan_ids": [v.id for v in lk.tagged_vlans],
+            "notes": lk.notes,
+        }
+        for lk in db.query(Link).order_by(Link.id).all()
+    ]
+    wireless = [
+        {
+            "id": w.id,
+            "ssid": w.ssid,
+            "security": w.security,
+            "bands": w.bands,
+            "vlan_id": w.vlan_id,
+            "site_id": w.site_id,
+            "ap_device_ids": [ap.id for ap in w.broadcasting_aps],
+            "hidden": w.hidden,
+            "notes": w.notes,
+        }
+        for w in db.query(WirelessSSID).order_by(WirelessSSID.id).all()
+    ]
+    vpns = [
+        {
+            "id": v.id,
+            "name": v.name,
+            "protocol": v.protocol,
+            "tunnel_subnet": v.tunnel_subnet,
+            "endpoint": v.endpoint,
+            "listen_port": v.listen_port,
+            "gateway_device_id": v.gateway_device_id,
+            "peers": v.peers,
+            "notes": v.notes,
+        }
+        for v in db.query(VPN).order_by(VPN.id).all()
+    ]
+    layouts = [
+        {
+            "view_mode": tl.view_mode,
+            "scope_key": tl.scope_key,
+            "node_id": tl.node_id,
+            "x": tl.x,
+            "y": tl.y,
+        }
+        for tl in db.query(TopologyLayout).all()
+    ]
+
+    return {
+        "schema_version": "coreipam-v1",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "sites": sites,
+            "racks": racks,
+            "vlans": vlans,
+            "subnets": subnets,
+            "devices": devices,
+            "ip_addresses": ips,
+            "links": links,
+            "wireless_ssids": wireless,
+            "vpns": vpns,
+            "topology_layouts": layouts,
+        },
+    }
+
+
+def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    # Wipe in reverse FK order
+    db.execute(link_tagged_vlans.delete())
+    db.execute(wireless_ssid_aps.delete())
+    db.query(TopologyLayout).delete()
+    db.query(VPN).delete()
+    db.query(WirelessSSID).delete()
+    db.query(Link).delete()
+    # Break circular FK before deleting IPs/Devices
+    db.query(Device).update({Device.primary_ip_id: None})
+    db.query(IPAddress).delete()
+    db.query(Device).delete()
+    db.query(Subnet).delete()
+    db.query(VLAN).delete()
+    db.query(Rack).delete()
+    db.query(Site).delete()
+    db.flush()
+
+    for s in data.get("sites", []):
+        db.add(Site(id=s["id"], name=s["name"], location=s.get("location"), description=s.get("description")))
+    db.flush()
+
+    for r in data.get("racks", []):
+        db.add(Rack(
+            id=r["id"],
+            name=r["name"],
+            site_id=r["site_id"],
+            total_u_height=r.get("total_u_height", 42),
+            description=r.get("description"),
+        ))
+    db.flush()
+
+    for v in data.get("vlans", []):
+        db.add(VLAN(
+            id=v["id"],
+            vlan_id=v["vlan_id"],
+            name=v["name"],
+            description=v.get("description"),
+            site_id=v["site_id"],
+            color=v.get("color", "#3b82f6"),
+        ))
+    db.flush()
+
+    for sub in data.get("subnets", []):
+        db.add(Subnet(
+            id=sub["id"],
+            cidr=sub["cidr"],
+            site_id=sub["site_id"],
+            vlan_id=sub.get("vlan_id"),
+            gateway_ip=sub.get("gateway_ip"),
+            dhcp_start=sub.get("dhcp_start"),
+            dhcp_end=sub.get("dhcp_end"),
+            status=sub.get("status", "active"),
+            description=sub.get("description"),
+        ))
+    db.flush()
+
+    # Pass 1: insert devices with primary_ip_id=None and parent_device_id=None
+    primary_ip_map: dict[int, int] = {}
+    parent_map: dict[int, int] = {}
+    for d in data.get("devices", []):
+        if d.get("primary_ip_id") is not None:
+            primary_ip_map[d["id"]] = d["primary_ip_id"]
+        if d.get("parent_device_id") is not None:
+            parent_map[d["id"]] = d["parent_device_id"]
+        db.add(Device(
+            id=d["id"],
+            name=d["name"],
+            role=d.get("role", "server"),
+            manufacturer=d.get("manufacturer"),
+            model=d.get("model"),
+            serial_number=d.get("serial_number"),
+            site_id=d["site_id"],
+            rack_id=d.get("rack_id"),
+            rack_u_position=d.get("rack_u_position"),
+            rack_u_height=d.get("rack_u_height", 1),
+            primary_ip_id=None,
+            management_url=d.get("management_url"),
+            parent_device_id=None,
+            notes=d.get("notes"),
+        ))
+    db.flush()
+
+    for dev_id, parent_id in parent_map.items():
+        dev = db.get(Device, dev_id)
+        if dev:
+            dev.parent_device_id = parent_id
+    db.flush()
+
+    for ip in data.get("ip_addresses", []):
+        db.add(IPAddress(
+            id=ip["id"],
+            ip_address=ip["ip_address"],
+            ip_int=ip["ip_int"],
+            subnet_id=ip["subnet_id"],
+            status=ip.get("status", "static"),
+            hostname=ip.get("hostname"),
+            mac_address=ip.get("mac_address"),
+            device_id=ip.get("device_id"),
+            interface_name=ip.get("interface_name"),
+            access_url=ip.get("access_url"),
+            description=ip.get("description"),
+        ))
+    db.flush()
+
+    # Pass 2: restore circular primary_ip_id
+    for dev_id, ip_id in primary_ip_map.items():
+        dev = db.get(Device, dev_id)
+        if dev:
+            dev.primary_ip_id = ip_id
+    db.flush()
+
+    for lk in data.get("links", []):
+        link_obj = Link(
+            id=lk["id"],
+            source_device_id=lk["source_device_id"],
+            source_interface=lk.get("source_interface", ""),
+            target_device_id=lk["target_device_id"],
+            target_interface=lk.get("target_interface", ""),
+            link_type=lk.get("link_type", "ethernet"),
+            speed=lk.get("speed"),
+            untagged_vlan_id=lk.get("untagged_vlan_id"),
+            notes=lk.get("notes"),
+        )
+        if lk.get("tagged_vlan_ids"):
+            link_obj.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(lk["tagged_vlan_ids"])).all()
+        db.add(link_obj)
+    db.flush()
+
+    for w in data.get("wireless_ssids", []):
+        w_obj = WirelessSSID(
+            id=w["id"],
+            ssid=w["ssid"],
+            security=w.get("security", "WPA2/WPA3"),
+            bands=w.get("bands", []),
+            vlan_id=w.get("vlan_id"),
+            site_id=w["site_id"],
+            hidden=w.get("hidden", False),
+            notes=w.get("notes"),
+        )
+        if w.get("ap_device_ids"):
+            w_obj.broadcasting_aps = db.query(Device).filter(Device.id.in_(w["ap_device_ids"])).all()
+        db.add(w_obj)
+    db.flush()
+
+    for v in data.get("vpns", []):
+        db.add(VPN(
+            id=v["id"],
+            name=v["name"],
+            protocol=v.get("protocol", "WireGuard"),
+            tunnel_subnet=v.get("tunnel_subnet"),
+            endpoint=v.get("endpoint"),
+            listen_port=v.get("listen_port"),
+            gateway_device_id=v.get("gateway_device_id"),
+            peers=v.get("peers", []),
+            notes=v.get("notes"),
+        ))
+
+    for tl in data.get("topology_layouts", []):
+        db.add(TopologyLayout(
+            view_mode=tl["view_mode"],
+            scope_key=tl["scope_key"],
+            node_id=tl["node_id"],
+            x=tl["x"],
+            y=tl["y"],
+        ))
+
+    log_change(db, "import", "backup", None, "Restored database from JSON backup")
+    db.commit()
+
+    return {key: len(data.get(key, [])) for key in data}
+
+
+def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tuple[str, str]:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    if entity == "ips":
+        writer.writerow(["IP Address", "Subnet", "Status", "Hostname", "MAC Address", "Device", "Interface", "Access URL", "Description"])
+        rows = (
+            db.query(IPAddress)
+            .options(joinedload(IPAddress.subnet), joinedload(IPAddress.device))
+            .order_by(IPAddress.ip_int)
+            .all()
+        )
+        for ip in rows:
+            writer.writerow([
+                ip.ip_address,
+                ip.subnet.cidr if ip.subnet else "",
+                ip.status,
+                ip.hostname or "",
+                ip.mac_address or "",
+                ip.device.name if ip.device else "",
+                ip.interface_name or "",
+                ip.access_url or "",
+                ip.description or "",
+            ])
+        return buf.getvalue(), f"coreipam_ips_{date_tag}.csv"
+
+    if entity == "devices":
+        writer.writerow([
+            "Name", "Role", "Site", "Rack", "U Position", "U Height", "Primary IP",
+            "Manufacturer", "Model", "Serial Number", "Management URL", "Parent Device", "Notes",
+        ])
+        rows = (
+            db.query(Device)
+            .options(
+                joinedload(Device.site),
+                joinedload(Device.rack),
+                joinedload(Device.primary_ip),
+                joinedload(Device.parent_device),
+            )
+            .order_by(Device.name)
+            .all()
+        )
+        for d in rows:
+            writer.writerow([
+                d.name,
+                d.role,
+                d.site.name if d.site else "",
+                d.rack.name if d.rack else "",
+                d.rack_u_position if d.rack_u_position is not None else "",
+                d.rack_u_height,
+                d.primary_ip.ip_address if d.primary_ip else "",
+                d.manufacturer or "",
+                d.model or "",
+                d.serial_number or "",
+                d.management_url or "",
+                d.parent_device.name if d.parent_device else "",
+                d.notes or "",
+            ])
+        return buf.getvalue(), f"coreipam_devices_{date_tag}.csv"
+
+    writer.writerow([
+        "CIDR", "Site", "VLAN", "Gateway", "DHCP Start", "DHCP End",
+        "Status", "Usable Hosts", "Allocated", "Utilization %", "Description",
+    ])
+    rows = (
+        db.query(Subnet)
+        .options(joinedload(Subnet.site), joinedload(Subnet.vlan), joinedload(Subnet.ip_addresses))
+        .order_by(Subnet.cidr)
+        .all()
+    )
+    for s in rows:
+        sr = compute_subnet_read(s)
+        writer.writerow([
+            sr.cidr,
+            sr.site_name or "",
+            f"{sr.vlan_tag} ({sr.vlan_name})" if sr.vlan_tag else "",
+            sr.gateway_ip or "",
+            sr.dhcp_start or "",
+            sr.dhcp_end or "",
+            sr.status,
+            sr.total_usable,
+            sr.allocated_count,
+            sr.utilization_pct,
+            sr.description or "",
+        ])
+    return buf.getvalue(), f"coreipam_subnets_{date_tag}.csv"
+
+
+def list_snapshots() -> list[dict[str, Any]]:
+    root = _backup_dir()
+    out: list[dict[str, Any]] = []
+    for p in sorted(root.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            parsed = json.loads(p.read_text(encoding="utf-8"))
+            data = parsed.get("data", {}) if isinstance(parsed, dict) else {}
+            out.append({
+                "filename": p.name,
+                "created_at": datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat(),
+                "size_bytes": p.stat().st_size,
+                "device_count": len(data.get("devices", [])),
+                "ip_count": len(data.get("ip_addresses", [])),
+                "subnet_count": len(data.get("subnets", [])),
+            })
+        except Exception:
+            continue
+    return out
+
+
+def create_snapshot(db: Session) -> dict[str, Any]:
+    payload = export_backup(db)
+    content = json.dumps(payload, indent=2)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
+    filename = f"coreipam-snapshot-{stamp}.json"
+    target = _safe_snapshot_path(filename)
+    counter = 1
+    while target.exists():
+        filename = f"coreipam-snapshot-{stamp}-{counter}.json"
+        target = _safe_snapshot_path(filename)
+        counter += 1
+    target.write_text(content, encoding="utf-8")
+    data = payload["data"]
+    return {
+        "filename": filename,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "size_bytes": target.stat().st_size,
+        "device_count": len(data.get("devices", [])),
+        "ip_count": len(data.get("ip_addresses", [])),
+        "subnet_count": len(data.get("subnets", [])),
+    }
+
+
+def read_snapshot(filename: str) -> str:
+    target = _safe_snapshot_path(filename)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Snapshot not found.")
+    return target.read_text(encoding="utf-8")
+
+
+def restore_snapshot(db: Session, filename: str) -> dict[str, int]:
+    raw_text = read_snapshot(filename)
+    try:
+        parsed = json.loads(raw_text)
+        data = parsed.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Missing 'data' object in snapshot.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid snapshot file: {exc}") from exc
+    return import_backup(db, data)
+
+
+def delete_snapshot(filename: str) -> None:
+    target = _safe_snapshot_path(filename)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Snapshot not found.")
+    target.unlink()
