@@ -1,0 +1,168 @@
+import React, { useEffect, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { api } from '../api/client';
+import { Device, Link as NetLink, LinkType, VLAN } from '../types';
+import { Badge } from '../components/Badge';
+import { Modal } from '../components/Modal';
+import { EmptyState } from '../components/EmptyState';
+
+export const LinksPage: React.FC = () => {
+  const [links, setLinks] = useState<NetLink[]>([]);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [vlans, setVlans] = useState<VLAN[]>([]);
+  const [open, setOpen] = useState(false);
+
+  const [srcDev, setSrcDev] = useState('');
+  const [srcIf, setSrcIf] = useState('');
+  const [dstDev, setDstDev] = useState('');
+  const [dstIf, setDstIf] = useState('');
+  const [linkType, setLinkType] = useState<LinkType>('ethernet');
+  const [speed, setSpeed] = useState('1G');
+  const [untaggedVlan, setUntaggedVlan] = useState('');
+
+  const load = async () => {
+    const [l, d, v] = await Promise.all([
+      api.get<NetLink[]>('/links'),
+      api.get<Device[]>('/devices'),
+      api.get<VLAN[]>('/vlans'),
+    ]);
+    setLinks(l);
+    setDevices(d);
+    setVlans(v);
+    if (!srcDev && d.length > 0) setSrcDev(String(d[0].id));
+    if (!dstDev && d.length > 1) setDstDev(String(d[1].id));
+  };
+
+  useEffect(() => {
+    load().catch(() => {});
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await api.post('/links', {
+      source_device_id: Number(srcDev),
+      source_interface: srcIf,
+      target_device_id: Number(dstDev),
+      target_interface: dstIf,
+      link_type: linkType,
+      speed: speed || null,
+      untagged_vlan_id: untaggedVlan ? Number(untaggedVlan) : null,
+      tagged_vlan_ids: [],
+    });
+    setOpen(false);
+    setSrcIf(''); setDstIf('');
+    await load();
+  };
+
+  const handleDelete = async (id: number) => {
+    await api.del(`/links/${id}`);
+    await load();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Links &amp; Connections</h1>
+          <p className="text-xs text-[var(--fg-muted)]">Physical and virtual uplinks rendered automatically in Topology</p>
+        </div>
+        <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
+          <Plus className="w-3.5 h-3.5" /> Add Link
+        </button>
+      </div>
+
+      {links.length === 0 ? (
+        <EmptyState title="No links" description="Connect devices together to build your L1/L2 topology map." />
+      ) : (
+        <div className="rounded-xl border bg-[var(--surface)] overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b bg-[var(--surface-2)]/60 text-[var(--fg-muted)]">
+              <tr>
+                <th className="px-4 py-2.5 font-medium">Source</th>
+                <th className="px-4 py-2.5 font-medium">Target</th>
+                <th className="px-4 py-2.5 font-medium">Type</th>
+                <th className="px-4 py-2.5 font-medium">Speed</th>
+                <th className="px-4 py-2.5 font-medium">VLANs</th>
+                <th className="px-4 py-2.5 font-medium text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {links.map((lk) => (
+                <tr key={lk.id} className="hover:bg-[var(--surface-2)]/40">
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium">{lk.source_device_name}</span>
+                    {lk.source_interface && <span className="font-mono text-[var(--fg-muted)] ml-1.5">{lk.source_interface}</span>}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium">{lk.target_device_name}</span>
+                    {lk.target_interface && <span className="font-mono text-[var(--fg-muted)] ml-1.5">{lk.target_interface}</span>}
+                  </td>
+                  <td className="px-4 py-2.5"><Badge label={lk.link_type} tone="neutral" /></td>
+                  <td className="px-4 py-2.5 font-mono">{lk.speed || '—'}</td>
+                  <td className="px-4 py-2.5 text-[var(--fg-muted)]">
+                    {lk.untagged_vlan_name ? `U: ${lk.untagged_vlan_name}` : ''}
+                    {lk.tagged_vlan_tags.length > 0 ? ` T: ${lk.tagged_vlan_tags.join(', ')}` : ''}
+                    {!lk.untagged_vlan_name && lk.tagged_vlan_tags.length === 0 && '—'}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button onClick={() => handleDelete(lk.id)} className="p-1.5 rounded hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-400">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Add Link">
+        <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Source Device *</span>
+              <select required value={srcDev} onChange={(e) => setSrcDev(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
+                {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Source Port</span>
+              <input value={srcIf} onChange={(e) => setSrcIf(e.target.value)} placeholder="sfp+1" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Target Device *</span>
+              <select required value={dstDev} onChange={(e) => setDstDev(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
+                {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Target Port</span>
+              <input value={dstIf} onChange={(e) => setDstIf(e.target.value)} placeholder="eth0" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Link Type</span>
+              <select value={linkType} onChange={(e) => setLinkType(e.target.value as LinkType)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
+                {(['ethernet', 'fiber', 'wireless', 'vpn', 'virtual'] as LinkType[]).map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Speed</span>
+              <input value={speed} onChange={(e) => setSpeed(e.target.value)} placeholder="10G" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+            </label>
+            <label className="block col-span-2">
+              <span className="text-[var(--fg-muted)]">Untagged VLAN</span>
+              <select value={untaggedVlan} onChange={(e) => setUntaggedVlan(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
+                <option value="">None</option>
+                {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id} · {v.name}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Create Link</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};
