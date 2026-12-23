@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
-import { AnnotationKind, DeviceRole, LinkType, Site, TopologyMode, TopologyView, VLAN } from '../../types';
+import { AnnotationKind, DeviceRole, DeviceRoleOption, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
 import { Modal } from '../Modal';
 import { CreatableSelect } from '../CreatableSelect';
 
@@ -18,12 +18,22 @@ export const ConnectLinkModal: React.FC<{
   onCreated: () => Promise<void>;
 }> = ({ open, sourceDevice, targetDevice, vlans, onClose, onCreated }) => {
   const [linkType, setLinkType] = useState<LinkType>('ethernet');
+  const [linkTypeOpts, setLinkTypeOpts] = useState<string[]>(LINK_TYPES);
   const [speed, setSpeed] = useState('1G');
   const [srcIface, setSrcIface] = useState('');
   const [dstIface, setDstIface] = useState('');
   const [untaggedVlanId, setUntaggedVlanId] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    api.get<OptionItem[]>('/options?category=link_type').then((items) => {
+      const names = items.map((i) => i.name);
+      setLinkTypeOpts(names);
+      setLinkType(names[0] ?? '');
+    }).catch(() => {});
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +73,7 @@ export const ConnectLinkModal: React.FC<{
               required
               value={linkType}
               onChange={setLinkType}
-              options={LINK_TYPES}
+              options={linkTypeOpts}
               placeholder="e.g. dac, sfp+..."
             />
           </label>
@@ -109,11 +119,21 @@ export const QuickAddDeviceModal: React.FC<{
 }> = ({ open, sites, defaultSiteId, onClose, onCreated }) => {
   const [name, setName] = useState('');
   const [role, setRole] = useState<DeviceRole>('server');
+  const [roleOpts, setRoleOpts] = useState<string[]>(DEVICE_ROLES);
   const [siteId, setSiteId] = useState(defaultSiteId || (sites[0] ? String(sites[0].id) : ''));
   const [manufacturer, setManufacturer] = useState('');
   const [model, setModel] = useState('');
   const [managementUrl, setManagementUrl] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    api.get<DeviceRoleOption[]>('/devices/roles').then((items) => {
+      const names = items.map((i) => i.name);
+      setRoleOpts(names);
+      setRole(names[0] ?? '');
+    }).catch(() => {});
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,7 +175,7 @@ export const QuickAddDeviceModal: React.FC<{
               required
               value={role}
               onChange={setRole}
-              options={DEVICE_ROLES}
+              options={roleOpts}
               placeholder="e.g. firewall, pdu..."
             />
           </label>

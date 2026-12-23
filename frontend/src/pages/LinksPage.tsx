@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, Link as NetLink, LinkType, VLAN } from '../types';
+import { Device, Link as NetLink, LinkType, OptionItem, VLAN } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { CreatableSelect } from '../components/CreatableSelect';
+import { ManageOptionsModal } from '../components/ManageOptionsModal';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -20,6 +21,9 @@ export const LinksPage: React.FC = () => {
   const [links, setLinks] = useState<NetLink[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [vlans, setVlans] = useState<VLAN[]>([]);
+  const [linkTypeOptions, setLinkTypeOptions] = useState<OptionItem[]>([]);
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [manageTypesOpen, setManageTypesOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<NetLink | null>(null);
   const [error, setError] = useState('');
@@ -36,16 +40,20 @@ export const LinksPage: React.FC = () => {
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
-    const [l, d, v] = await Promise.all([
+    const [l, d, v, opts] = await Promise.all([
       api.get<NetLink[]>('/links'),
       api.get<Device[]>('/devices'),
       api.get<VLAN[]>('/vlans'),
+      api.get<OptionItem[]>('/options?category=link_type'),
     ]);
     setLinks(l);
     setDevices(d);
     setVlans(v);
+    setLinkTypeOptions(opts);
+    setOptionsLoaded(true);
     if (!srcDev && d.length > 0) setSrcDev(String(d[0].id));
     if (!dstDev && d.length > 1) setDstDev(String(d[1].id));
+    return opts;
   };
 
   useEffect(() => {
@@ -59,7 +67,7 @@ export const LinksPage: React.FC = () => {
     setDstDev(devices[1] ? String(devices[1].id) : devices[0] ? String(devices[0].id) : '');
     setSrcIf('');
     setDstIf('');
-    setLinkType('ethernet');
+    setLinkType(linkTypeOptions[0]?.name ?? '');
     setSpeed('1G');
     setUntaggedVlan('');
     setTaggedVlanIds([]);
@@ -209,12 +217,22 @@ export const LinksPage: React.FC = () => {
               <input value={dstIf} onChange={(e) => setDstIf(e.target.value)} placeholder="eth0" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Link Type</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--fg-muted)]">Link Type</span>
+                <button
+                  type="button"
+                  onClick={() => setManageTypesOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] text-indigo-400 hover:underline"
+                  title="Add, rename, or delete link types"
+                >
+                  <SlidersHorizontal className="w-2.5 h-2.5" /> Manage
+                </button>
+              </div>
               <CreatableSelect
                 required
                 value={linkType}
                 onChange={setLinkType}
-                options={PRESET_LINK_TYPES}
+                options={optionsLoaded ? linkTypeOptions.map((o) => o.name) : PRESET_LINK_TYPES}
                 placeholder="e.g. dac, sfp+, moca..."
               />
             </label>
@@ -262,6 +280,23 @@ export const LinksPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ManageOptionsModal
+        open={manageTypesOpen}
+        category="link_type"
+        title="Manage Link Types"
+        placeholder="New link type (e.g. dac, moca, sfp+)..."
+        items={linkTypeOptions}
+        onClose={() => setManageTypesOpen(false)}
+        onChanged={async (renamedFrom, renamedTo) => {
+          const updated = await load();
+          if (renamedFrom && renamedTo && linkType === renamedFrom) {
+            setLinkType(renamedTo);
+          } else if (linkType && !updated.some((o) => o.name === linkType) && !editing) {
+            setLinkType(updated[0]?.name ?? '');
+          }
+        }}
+      />
     </div>
   );
 };

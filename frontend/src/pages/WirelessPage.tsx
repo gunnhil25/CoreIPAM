@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, Site, VLAN, WirelessSecurity, WirelessSSID } from '../types';
+import { Device, OptionItem, Site, VLAN, WirelessSecurity, WirelessSSID } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { CreatableSelect } from '../components/CreatableSelect';
+import { ManageOptionsModal } from '../components/ManageOptionsModal';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -21,6 +22,9 @@ export const WirelessPage: React.FC = () => {
   const [sites, setSites] = useState<Site[]>([]);
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [securityOptions, setSecurityOptions] = useState<OptionItem[]>([]);
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [manageSecOpen, setManageSecOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<WirelessSSID | null>(null);
   const [error, setError] = useState('');
@@ -36,17 +40,21 @@ export const WirelessPage: React.FC = () => {
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
-    const [w, s, v, d] = await Promise.all([
+    const [w, s, v, d, opts] = await Promise.all([
       api.get<WirelessSSID[]>('/wireless'),
       api.get<Site[]>('/sites'),
       api.get<VLAN[]>('/vlans'),
       api.get<Device[]>('/devices'),
+      api.get<OptionItem[]>('/options?category=wireless_security'),
     ]);
     setSsids(w);
     setSites(s);
     setVlans(v);
     setDevices(d);
+    setSecurityOptions(opts);
+    setOptionsLoaded(true);
     if (!siteId && s.length > 0) setSiteId(String(s[0].id));
+    return opts;
   };
 
   useEffect(() => {
@@ -64,7 +72,7 @@ export const WirelessPage: React.FC = () => {
     setEditing(null);
     const defaultSite = sites[0] ? String(sites[0].id) : '';
     setSsid('');
-    setSecurity('WPA2/WPA3');
+    setSecurity(securityOptions[0]?.name ?? '');
     setBands(['2.4GHz', '5GHz']);
     setSiteId(defaultSite);
     setVlanId('');
@@ -190,12 +198,22 @@ export const WirelessPage: React.FC = () => {
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Security</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--fg-muted)]">Security</span>
+                <button
+                  type="button"
+                  onClick={() => setManageSecOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] text-indigo-400 hover:underline"
+                  title="Add, rename, or delete security modes"
+                >
+                  <SlidersHorizontal className="w-2.5 h-2.5" /> Manage
+                </button>
+              </div>
               <CreatableSelect
                 required
                 value={security}
                 onChange={setSecurity}
-                options={PRESET_SECURITY}
+                options={optionsLoaded ? securityOptions.map((o) => o.name) : PRESET_SECURITY}
                 placeholder="e.g. WPA3-Enterprise..."
               />
             </label>
@@ -264,6 +282,23 @@ export const WirelessPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ManageOptionsModal
+        open={manageSecOpen}
+        category="wireless_security"
+        title="Manage Wireless Security Modes"
+        placeholder="New security mode (e.g. WPA3-Enterprise)..."
+        items={securityOptions}
+        onClose={() => setManageSecOpen(false)}
+        onChanged={async (renamedFrom, renamedTo) => {
+          const updated = await load();
+          if (renamedFrom && renamedTo && security === renamedFrom) {
+            setSecurity(renamedTo);
+          } else if (security && !updated.some((o) => o.name === security) && !editing) {
+            setSecurity(updated[0]?.name ?? '');
+          }
+        }}
+      />
     </div>
   );
 };

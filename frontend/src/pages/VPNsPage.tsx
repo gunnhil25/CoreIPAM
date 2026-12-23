@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Pencil, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, VPN, VPNPeer, VPNProtocol } from '../types';
+import { Device, OptionItem, VPN, VPNPeer, VPNProtocol } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { CreatableSelect } from '../components/CreatableSelect';
+import { ManageOptionsModal } from '../components/ManageOptionsModal';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -19,6 +20,9 @@ const PRESET_PROTOCOLS = ['WireGuard', 'Tailscale', 'OpenVPN', 'IPsec', 'ZeroTie
 export const VPNsPage: React.FC = () => {
   const [vpns, setVpns] = useState<VPN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [protocolOptions, setProtocolOptions] = useState<OptionItem[]>([]);
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [manageProtoOpen, setManageProtoOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<VPN | null>(null);
   const [error, setError] = useState('');
@@ -34,9 +38,16 @@ export const VPNsPage: React.FC = () => {
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
-    const [v, d] = await Promise.all([api.get<VPN[]>('/vpns'), api.get<Device[]>('/devices')]);
+    const [v, d, opts] = await Promise.all([
+      api.get<VPN[]>('/vpns'),
+      api.get<Device[]>('/devices'),
+      api.get<OptionItem[]>('/options?category=vpn_protocol'),
+    ]);
     setVpns(v);
     setDevices(d);
+    setProtocolOptions(opts);
+    setOptionsLoaded(true);
+    return opts;
   };
 
   useEffect(() => {
@@ -47,7 +58,7 @@ export const VPNsPage: React.FC = () => {
     setError('');
     setEditing(null);
     setName('');
-    setProtocol('WireGuard');
+    setProtocol(protocolOptions[0]?.name ?? '');
     setSubnet('');
     setEndpoint('');
     setPort('51820');
@@ -187,12 +198,22 @@ export const VPNsPage: React.FC = () => {
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Home WireGuard" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Protocol</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--fg-muted)]">Protocol</span>
+                <button
+                  type="button"
+                  onClick={() => setManageProtoOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] text-indigo-400 hover:underline"
+                  title="Add, rename, or delete VPN protocols"
+                >
+                  <SlidersHorizontal className="w-2.5 h-2.5" /> Manage
+                </button>
+              </div>
               <CreatableSelect
                 required
                 value={protocol}
                 onChange={setProtocol}
-                options={PRESET_PROTOCOLS}
+                options={optionsLoaded ? protocolOptions.map((o) => o.name) : PRESET_PROTOCOLS}
                 placeholder="e.g. ZeroTier, Nebula..."
               />
             </label>
@@ -263,6 +284,23 @@ export const VPNsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ManageOptionsModal
+        open={manageProtoOpen}
+        category="vpn_protocol"
+        title="Manage VPN Protocols"
+        placeholder="New protocol (e.g. ZeroTier, Nebula)..."
+        items={protocolOptions}
+        onClose={() => setManageProtoOpen(false)}
+        onChanged={async (renamedFrom, renamedTo) => {
+          const updated = await load();
+          if (renamedFrom && renamedTo && protocol === renamedFrom) {
+            setProtocol(renamedTo);
+          } else if (protocol && !updated.some((o) => o.name === protocol) && !editing) {
+            setProtocol(updated[0]?.name ?? '');
+          }
+        }}
+      />
     </div>
   );
 };

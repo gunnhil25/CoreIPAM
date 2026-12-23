@@ -118,6 +118,14 @@ export interface DeviceRoleOption {
   name: string;
 }
 
+export type OptionCategory = 'link_type' | 'wireless_security' | 'vpn_protocol';
+
+export interface OptionItem {
+  id: number;
+  category: OptionCategory;
+  name: string;
+}
+
 export interface Device {
   id: number;
   name: string;

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Edge, Node } from '@xyflow/react';
 import { Crosshair, ExternalLink, Pencil, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
-import { DeviceRole, LinkType, VLAN } from '../../types';
+import { DeviceRole, DeviceRoleOption, LinkType, OptionItem, VLAN } from '../../types';
 import { SlideDrawer } from '../SlideDrawer';
 import { Badge } from '../Badge';
 import { CustomFieldsBadges } from '../CustomFieldsEditor';
@@ -39,6 +39,14 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   const [devRole, setDevRole] = useState<DeviceRole>('server');
   const [devMgmtUrl, setDevMgmtUrl] = useState('');
   const [devNotes, setDevNotes] = useState('');
+  const [roleOpts, setRoleOpts] = useState<string[]>(DEVICE_ROLES);
+  const [linkTypeOpts, setLinkTypeOpts] = useState<string[]>(LINK_TYPES);
+
+  useEffect(() => {
+    if (!editing) return;
+    api.get<DeviceRoleOption[]>('/devices/roles').then((r) => setRoleOpts(r.map((x) => x.name))).catch(() => {});
+    api.get<OptionItem[]>('/options?category=link_type').then((o) => setLinkTypeOpts(o.map((x) => x.name))).catch(() => {});
+  }, [editing]);
 
   // Edge (Link) edit fields
   const [linkType, setLinkType] = useState<LinkType>('ethernet');
@@ -281,7 +289,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                 required
                 value={devRole}
                 onChange={setDevRole}
-                options={DEVICE_ROLES}
+                options={roleOpts}
                 placeholder="e.g. firewall, pdu..."
               />
             </label>
@@ -397,7 +405,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                   required
                   value={linkType}
                   onChange={setLinkType}
-                  options={LINK_TYPES}
+                  options={linkTypeOpts}
                   placeholder="e.g. dac, sfp+..."
                 />
               </label>
