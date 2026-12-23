@@ -97,10 +97,19 @@ export const DashboardPage: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                          s.ip_version === 6
+                            ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                            : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                        }`}
+                      >
+                        v{s.ip_version}
+                      </span>
                       <span className="font-mono text-sm font-medium">{s.cidr}</span>
                       {s.vlan_tag && (
                         <span
-                          className="text-[10px] px-1.5 py-0.5 rounded font-medium text-white"
+                          className="text-[10px] px-1.5 py-0.5 rounded font-medium text-white shrink-0"
                           style={{ backgroundColor: s.vlan_color || '#6366f1' }}
                         >
                           VLAN {s.vlan_tag}
@@ -109,7 +118,7 @@ export const DashboardPage: React.FC = () => {
                       <span className="text-xs text-[var(--fg-muted)] truncate">{s.description || s.site_name}</span>
                     </div>
                     <span className="text-xs font-mono text-[var(--fg-muted)] shrink-0">
-                      {s.allocated_count}/{s.total_usable} ({s.utilization_pct}%)
+                      {s.allocated_count}/{s.total_usable_display}{s.supports_grid ? ` (${s.utilization_pct}%)` : ''}
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">

@@ -5,6 +5,13 @@ import { Device, IPAddress, IPStatus, Subnet } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import {
+  CustomFieldEntry,
+  CustomFieldsBadges,
+  CustomFieldsEditor,
+  entriesToRecord,
+  recordToEntries,
+} from '../components/CustomFieldsEditor';
 
 function shortUrlLabel(url: string): string {
   return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -15,6 +22,7 @@ export const IPAddressesPage: React.FC = () => {
   const [subnets, setSubnets] = useState<Subnet[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [search, setSearch] = useState('');
+  const [ipVerFilter, setIpVerFilter] = useState<'all' | '4' | '6'>('all');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<IPAddress | null>(null);
   const [error, setError] = useState('');
@@ -28,6 +36,7 @@ export const IPAddressesPage: React.FC = () => {
   const [iface, setIface] = useState('');
   const [accessUrl, setAccessUrl] = useState('');
   const [description, setDescription] = useState('');
+  const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
     const [i, s, d] = await Promise.all([
@@ -57,6 +66,7 @@ export const IPAddressesPage: React.FC = () => {
     setIface('');
     setAccessUrl('');
     setDescription('');
+    setCustomFields([]);
     setOpen(true);
   };
 
@@ -72,6 +82,7 @@ export const IPAddressesPage: React.FC = () => {
     setIface(ip.interface_name || '');
     setAccessUrl(ip.access_url || '');
     setDescription(ip.description || '');
+    setCustomFields(recordToEntries(ip.custom_fields));
     setOpen(true);
   };
 
@@ -89,6 +100,7 @@ export const IPAddressesPage: React.FC = () => {
         interface_name: iface || null,
         access_url: accessUrl || null,
         description: description || null,
+        custom_fields: entriesToRecord(customFields),
       };
       if (editing) {
         await api.put(`/ips/${editing.id}`, payload);
@@ -108,21 +120,25 @@ export const IPAddressesPage: React.FC = () => {
     await load();
   };
 
-  const filtered = ips.filter(
-    (ip) =>
-      ip.ip_address.includes(search) ||
+  const filtered = ips.filter((ip) => {
+    if (ipVerFilter !== 'all' && String(ip.ip_version) !== ipVerFilter) return false;
+    return (
+      ip.ip_address.toLowerCase().includes(search.toLowerCase()) ||
       (ip.hostname || '').toLowerCase().includes(search.toLowerCase()) ||
       (ip.mac_address || '').toLowerCase().includes(search.toLowerCase()) ||
       (ip.device_name || '').toLowerCase().includes(search.toLowerCase()) ||
       (ip.access_url || '').toLowerCase().includes(search.toLowerCase())
-  );
+    );
+  });
+
+  const selectedSubnetObj = subnets.find((s) => String(s.id) === subnetId);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">IP Addresses</h1>
-          <p className="text-xs text-[var(--fg-muted)]">Numerically sorted IP allocations with direct WebGUI access links</p>
+          <p className="text-xs text-[var(--fg-muted)]">Numerically sorted dual-stack IPv4 &amp; IPv6 allocations with direct WebGUI access links</p>
         </div>
         <button
           onClick={openCreate}
@@ -132,12 +148,27 @@ export const IPAddressesPage: React.FC = () => {
         </button>
       </div>
 
-      <input
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Filter by IP, hostname, MAC, device, URL..."
-        className="w-full sm:w-80 px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none focus:border-indigo-500"
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by IP, hostname, MAC, device, URL..."
+          className="w-full sm:w-80 px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none focus:border-indigo-500"
+        />
+        <div className="inline-flex rounded-lg border bg-[var(--surface)] p-0.5 text-xs">
+          {(['all', '4', '6'] as const).map((v) => (
+            <button
+              key={v}
+              onClick={() => setIpVerFilter(v)}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                ipVerFilter === v ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+            >
+              {v === 'all' ? 'All' : `IPv${v}`}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState title="No IP addresses" description="Allocate an IP address inside a subnet." />
@@ -159,10 +190,24 @@ export const IPAddressesPage: React.FC = () => {
             <tbody className="divide-y">
               {filtered.map((ip) => (
                 <tr key={ip.id} className="hover:bg-[var(--surface-2)]/40">
-                  <td className="px-4 py-2.5 font-mono font-medium">{ip.ip_address}</td>
+                  <td className="px-4 py-2.5 font-mono font-medium">
+                    <span
+                      className={`mr-1.5 text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded ${
+                        ip.ip_version === 6
+                          ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                          : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                      }`}
+                    >
+                      v{ip.ip_version}
+                    </span>
+                    {ip.ip_address}
+                  </td>
                   <td className="px-4 py-2.5 font-mono text-[var(--fg-muted)]">{ip.subnet_cidr}</td>
                   <td className="px-4 py-2.5"><Badge label={ip.status} tone={ip.status} /></td>
-                  <td className="px-4 py-2.5 font-mono">{ip.hostname || '—'}</td>
+                  <td className="px-4 py-2.5 font-mono">
+                    <div>{ip.hostname || '—'}</div>
+                    <div className="font-sans"><CustomFieldsBadges fields={ip.custom_fields} /></div>
+                  </td>
                   <td className="px-4 py-2.5">{ip.device_name || '—'}</td>
                   <td className="px-4 py-2.5">
                     {ip.access_url ? (
@@ -207,8 +252,19 @@ export const IPAddressesPage: React.FC = () => {
               </select>
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">IP Address *</span>
-              <input required value={ipAddress} onChange={(e) => setIpAddress(e.target.value)} placeholder="10.10.10.25" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--fg-muted)]">IP Address *</span>
+                {selectedSubnetObj?.next_available_ip && !editing && (
+                  <button
+                    type="button"
+                    onClick={() => setIpAddress(selectedSubnetObj.next_available_ip || '')}
+                    className="text-[10px] text-indigo-400 hover:underline"
+                  >
+                    Use next free
+                  </button>
+                )}
+              </div>
+              <input required value={ipAddress} onChange={(e) => setIpAddress(e.target.value)} placeholder={selectedSubnetObj?.next_available_ip || '10.10.10.25 or 2001:db8::10'} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Status</span>
@@ -247,6 +303,7 @@ export const IPAddressesPage: React.FC = () => {
               <input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
           </div>
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]">Cancel</button>
             <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600">{editing ? 'Save Changes' : 'Allocate'}</button>
