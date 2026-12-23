@@ -463,6 +463,37 @@ def test_custom_roles_and_custom_fields(client):
     assert devices[0]["custom_fields"]["Battery"] == "1500VA"
 
 
+def test_device_roles_crud_and_rename_sync(client):
+    roles = client.get("/api/v1/devices/roles").json()
+    assert any(r["name"] == "server" for r in roles)
+
+    # Add a new role
+    created = client.post("/api/v1/devices/roles", json={"name": "bmc-card"})
+    assert created.status_code == 201
+    role_id = created.json()["id"]
+
+    # Duplicate rejected
+    assert client.post("/api/v1/devices/roles", json={"name": "bmc-card"}).status_code == 409
+
+    # Create a device using that role
+    site = client.post("/api/v1/sites", json={"name": "Role Lab"}).json()
+    dev = client.post("/api/v1/devices", json={"name": "idrac-01", "role": "bmc-card", "site_id": site["id"]}).json()
+    assert dev["role"] == "bmc-card"
+
+    # Rename role -> updates existing device too
+    renamed = client.put(f"/api/v1/devices/roles/{role_id}", json={"name": "ipmi-bmc"})
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "ipmi-bmc"
+    devices = client.get("/api/v1/devices").json()
+    assert next(d for d in devices if d["id"] == dev["id"])["role"] == "ipmi-bmc"
+
+    # Delete role
+    assert client.delete(f"/api/v1/devices/roles/{role_id}").status_code == 204
+    roles_after = client.get("/api/v1/devices/roles").json()
+    assert not any(r["id"] == role_id for r in roles_after)
+
+
+
 
 
 

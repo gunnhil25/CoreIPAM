@@ -114,6 +114,13 @@ class Subnet(Base):
     )
 
 
+class DeviceRoleOption(Base):
+    __tablename__ = "device_roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+
+
 class Device(Base):
     __tablename__ = "devices"
 

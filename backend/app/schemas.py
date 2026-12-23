@@ -216,6 +216,24 @@ class IPAddressRead(IPAddressBase):
     device_name: str | None = None
 
 
+# --- Device Roles ---
+class DeviceRoleOptionBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+
+
+class DeviceRoleOptionCreate(DeviceRoleOptionBase):
+    pass
+
+
+class DeviceRoleOptionUpdate(DeviceRoleOptionBase):
+    pass
+
+
+class DeviceRoleOptionRead(DeviceRoleOptionBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
 # --- Devices ---
 class DeviceBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)

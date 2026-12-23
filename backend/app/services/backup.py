@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.models import (
     Device,
+    DeviceRoleOption,
     IPAddress,
     Link,
     Rack,
@@ -219,6 +220,10 @@ def export_backup(db: Session) -> dict[str, Any]:
         }
         for tv in db.query(TopologyView).order_by(TopologyView.id).all()
     ]
+    device_roles = [
+        {"id": dr.id, "name": dr.name}
+        for dr in db.query(DeviceRoleOption).order_by(DeviceRoleOption.id).all()
+    ]
 
     return {
         "schema_version": "coreipam-v1",
@@ -229,6 +234,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "vlans": vlans,
             "subnets": subnets,
             "devices": devices,
+            "device_roles": device_roles,
             "ip_addresses": ips,
             "links": links,
             "wireless_ssids": wireless,
@@ -448,6 +454,12 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             positions=tv.get("positions", {}),
             annotations=tv.get("annotations", []),
         ))
+
+    if "device_roles" in data and data["device_roles"]:
+        db.query(DeviceRoleOption).delete()
+        db.flush()
+        for dr in data["device_roles"]:
+            db.add(DeviceRoleOption(id=dr["id"], name=dr["name"]))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
     db.commit()

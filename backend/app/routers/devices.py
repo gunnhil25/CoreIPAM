@@ -5,8 +5,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.services.auth import get_current_user, require_editor
-from app.models import Device, Site
-from app.schemas import DeviceCreate, DeviceRead, DeviceUpdate
+from app.models import Device, DeviceRoleOption, Site
+from app.schemas import (
+    DeviceCreate,
+    DeviceRead,
+    DeviceRoleOptionCreate,
+    DeviceRoleOptionRead,
+    DeviceRoleOptionUpdate,
+    DeviceUpdate,
+)
 from app.services.audit import log_change
 from app.services.ipam import normalize_web_url, validate_rack_placement
 
@@ -59,6 +66,81 @@ def _load_device(db: Session, device_id: int) -> Device:
     return d
 
 
+def _ensure_role_option(db: Session, role_name: str) -> None:
+    cleaned = role_name.strip()
+    if not cleaned:
+        return
+    exists = db.query(DeviceRoleOption).filter(DeviceRoleOption.name == cleaned).first()
+    if not exists:
+        db.add(DeviceRoleOption(name=cleaned))
+
+
+# --- Device Role Options CRUD ---
+@router.get("/roles", response_model=list[DeviceRoleOptionRead], dependencies=[Depends(get_current_user)])
+def list_device_roles(db: Session = Depends(get_db)) -> list[DeviceRoleOptionRead]:
+    rows = db.query(DeviceRoleOption).order_by(DeviceRoleOption.name).all()
+    return [DeviceRoleOptionRead.model_validate(r) for r in rows]
+
+
+@router.post(
+    "/roles",
+    response_model=DeviceRoleOptionRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_editor)],
+)
+def create_device_role(payload: DeviceRoleOptionCreate, db: Session = Depends(get_db)) -> DeviceRoleOptionRead:
+    cleaned = payload.name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Role name cannot be empty.")
+    dup = db.query(DeviceRoleOption).filter(DeviceRoleOption.name == cleaned).first()
+    if dup:
+        raise HTTPException(status_code=409, detail=f"Role '{cleaned}' already exists.")
+    role_opt = DeviceRoleOption(name=cleaned)
+    db.add(role_opt)
+    db.flush()
+    log_change(db, "create", "device_role", role_opt.id, f"Added device role '{cleaned}'")
+    db.commit()
+    db.refresh(role_opt)
+    return DeviceRoleOptionRead.model_validate(role_opt)
+
+
+@router.put("/roles/{role_id}", response_model=DeviceRoleOptionRead, dependencies=[Depends(require_editor)])
+def update_device_role(
+    role_id: int,
+    payload: DeviceRoleOptionUpdate,
+    db: Session = Depends(get_db),
+) -> DeviceRoleOptionRead:
+    role_opt = db.get(DeviceRoleOption, role_id)
+    if not role_opt:
+        raise HTTPException(status_code=404, detail="Device role not found.")
+    cleaned = payload.name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Role name cannot be empty.")
+    if cleaned != role_opt.name:
+        dup = db.query(DeviceRoleOption).filter(DeviceRoleOption.name == cleaned).first()
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Role '{cleaned}' already exists.")
+        old_name = role_opt.name
+        role_opt.name = cleaned
+        # Keep existing devices with the old role name in sync
+        db.query(Device).filter(Device.role == old_name).update({Device.role: cleaned})
+        log_change(db, "update", "device_role", role_opt.id, f"Renamed device role '{old_name}' → '{cleaned}'")
+    db.commit()
+    db.refresh(role_opt)
+    return DeviceRoleOptionRead.model_validate(role_opt)
+
+
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+def delete_device_role(role_id: int, db: Session = Depends(get_db)) -> None:
+    role_opt = db.get(DeviceRoleOption, role_id)
+    if not role_opt:
+        raise HTTPException(status_code=404, detail="Device role not found.")
+    name = role_opt.name
+    db.delete(role_opt)
+    log_change(db, "delete", "device_role", role_id, f"Deleted device role '{name}'")
+    db.commit()
+
+
 @router.get("", response_model=list[DeviceRead], dependencies=[Depends(get_current_user)])
 def list_devices(
     site_id: int | None = Query(default=None),
@@ -85,7 +167,9 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
         raise HTTPException(status_code=404, detail="Site not found.")
     validate_rack_placement(db, payload.site_id, payload.rack_id, payload.rack_u_position, payload.rack_u_height)
     data = payload.model_dump()
+    data["role"] = data["role"].strip()
     data["management_url"] = normalize_web_url(data.get("management_url"))
+    _ensure_role_option(db, data["role"])
     d = Device(**data)
     db.add(d)
     db.flush()
@@ -110,6 +194,9 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
         u_height=data.get("rack_u_height", d.rack_u_height),
         exclude_device_id=device_id,
     )
+    if "role" in data and data["role"] is not None:
+        data["role"] = data["role"].strip()
+        _ensure_role_option(db, data["role"])
     if "management_url" in data:
         data["management_url"] = normalize_web_url(data["management_url"])
     for k, v in data.items():
