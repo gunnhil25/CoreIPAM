@@ -8,6 +8,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { SubnetsPage } from './pages/SubnetsPage';
 import { SubnetDetailPage } from './pages/SubnetDetailPage';
+import { IPGridsPage } from './pages/IPGridsPage';
 import { IPAddressesPage } from './pages/IPAddressesPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { LinksPage } from './pages/LinksPage';
@@ -45,6 +46,7 @@ export const App: React.FC = () => (
               <Route path="topology" element={<TopologyPage />} />
               <Route path="subnets" element={<SubnetsPage />} />
               <Route path="subnets/:id" element={<SubnetDetailPage />} />
+              <Route path="grids" element={<IPGridsPage />} />
               <Route path="ips" element={<IPAddressesPage />} />
               <Route path="devices" element={<DevicesPage />} />
               <Route path="links" element={<LinksPage />} />
