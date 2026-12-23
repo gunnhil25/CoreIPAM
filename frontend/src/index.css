@@ -63,3 +63,33 @@ body {
 .react-flow__controls button:hover {
   background: var(--surface-2) !important;
 }
+
+/* Hover-only topology connector handles with comfortable hit zone */
+.react-flow__handle.canvas-handle {
+  width: 14px;
+  height: 14px;
+  background: transparent !important;
+  border: none !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.react-flow__handle.canvas-handle::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #818cf8;
+  border: 2px solid var(--surface);
+  opacity: 0;
+  transform: scale(0.75);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.react-flow__handle.canvas-handle:hover::after,
+.react-flow__handle.canvas-handle.connectingfrom::after,
+.react-flow__handle.canvas-handle.connectingto::after {
+  opacity: 1;
+  transform: scale(1.1);
+}

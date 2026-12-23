@@ -194,6 +194,7 @@ const TopologyCanvasInner: React.FC = () => {
   const [role, setRole] = useState('');
   const [ipStack, setIpStack] = useState<'all' | 'v4' | 'v6' | 'dual'>('all');
 
+  const [showIps, setShowIps] = useState(true);
   const [showWireless, setShowWireless] = useState(true);
   const [showVpns, setShowVpns] = useState(true);
   const [showZones, setShowZones] = useState(true);
@@ -308,10 +309,15 @@ const TopologyCanvasInner: React.FC = () => {
     loadTopology(false).catch(() => {});
   }, [loadTopology]);
 
-  // Compute focus/spotlight visual state
+  // Compute focus/spotlight visual state & IP visibility flag
   const { displayNodes, displayEdges } = useMemo(() => {
     if (!focusNodeId) {
-      return { displayNodes: nodes, displayEdges: edges };
+      return {
+        displayNodes: nodes.map((n) =>
+          n.type === 'deviceNode' ? { ...n, data: { ...n.data, _showIps: showIps } } : n
+        ),
+        displayEdges: edges,
+      };
     }
     const neighborIds = new Set<string>([focusNodeId]);
     const connectedEdgeIds = new Set<string>();
@@ -331,6 +337,7 @@ const TopologyCanvasInner: React.FC = () => {
         ...n,
         data: {
           ...n.data,
+          _showIps: showIps,
           _dimmed: !inFocus,
           _highlighted: n.id === focusNodeId,
         },
@@ -344,7 +351,7 @@ const TopologyCanvasInner: React.FC = () => {
       },
     }));
     return { displayNodes: dNodes, displayEdges: dEdges };
-  }, [nodes, edges, focusNodeId]);
+  }, [nodes, edges, focusNodeId, showIps]);
 
   const searchMatches = useMemo(() => {
     const q = canvasSearch.trim().toLowerCase();
@@ -690,6 +697,7 @@ const TopologyCanvasInner: React.FC = () => {
             </button>
           )}
           {[
+            ['IPs', showIps, () => setShowIps((v) => !v)],
             ['Wi-Fi', showWireless, () => setShowWireless((v) => !v)],
             ['VPN', showVpns, () => setShowVpns((v) => !v)],
             ['Zones', showZones, () => setShowZones((v) => !v)],

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Handle, NodeProps, NodeResizer, Position } from '@xyflow/react';
 import {
   Cpu,
@@ -41,26 +41,58 @@ const ROLE_ACCENT: Record<string, string> = {
   workstation: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
 };
 
+interface DeviceIpItem {
+  id: number;
+  ip_address: string;
+  interface_name?: string | null;
+  vlan_tag?: number | null;
+  vlan_color?: string | null;
+}
+
 export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
+  const [ipsExpanded, setIpsExpanded] = useState(false);
+
   const role = String(data.role || 'server');
   const isVirtual = VIRTUAL_ROLES.has(role.toLowerCase()) || Boolean(data.parent_device_id);
   const Icon = ROLE_ICON[role.toLowerCase()] || (isVirtual ? Cpu : Server);
   const accent = ROLE_ACCENT[role.toLowerCase()] || (isVirtual ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed' : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30');
-  const ipVersions = Array.isArray(data.ip_versions) ? (data.ip_versions as number[]) : [];
   const vlans = Array.isArray(data.vlans) ? (data.vlans as Array<{ id: number; vlan_id: number; color: string }>) : [];
+  const rawIps = Array.isArray(data.ips) ? (data.ips as DeviceIpItem[]) : [];
+  const primaryIp = data.primary_ip ? String(data.primary_ip) : null;
+
+  // Build ordered unique IP list (primary IP first, then any other assigned IPs)
+  const orderedIps: DeviceIpItem[] = [];
+  const seenIp = new Set<string>();
+  if (primaryIp) {
+    const match = rawIps.find((ip) => ip.ip_address === primaryIp);
+    orderedIps.push(match || { id: -1, ip_address: primaryIp });
+    seenIp.add(primaryIp);
+  }
+  for (const ip of rawIps) {
+    if (!seenIp.has(ip.ip_address)) {
+      orderedIps.push(ip);
+      seenIp.add(ip.ip_address);
+    }
+  }
+
+  const showIps = data._showIps !== false;
   const dimmed = Boolean(data._dimmed);
   const highlighted = Boolean(data._highlighted);
+  const extraIps = orderedIps.slice(1);
+  const allIpsTooltip = orderedIps
+    .map((ip) => `${ip.interface_name ? `${ip.interface_name}: ` : ''}${ip.ip_address}${ip.vlan_tag ? ` (VLAN ${ip.vlan_tag})` : ''}`)
+    .join('\n');
 
   return (
     <div
-      className={`min-w-[196px] max-w-[230px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
+      className={`min-w-[196px] max-w-[240px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
         selected || highlighted
           ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-indigo-500/20'
           : 'hover:border-indigo-500/70'
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >
-      <Handle id="top" type="target" position={Position.Top} className="!bg-indigo-400 !w-2.5 !h-2.5 !border-2 !border-[var(--surface)]" />
-      <Handle id="left" type="target" position={Position.Left} className="!bg-indigo-400 !w-2 !h-2 !border !border-[var(--surface)] opacity-60 hover:opacity-100" />
+      <Handle id="top" type="target" position={Position.Top} className="canvas-handle" />
+      <Handle id="left" type="target" position={Position.Left} className="canvas-handle" />
       <div className="flex items-start gap-2.5">
         <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${accent}`}>
           <Icon className="w-4 h-4" />
@@ -74,37 +106,60 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
               </span>
             )}
           </div>
-          <div className="text-[10px] font-mono text-[var(--fg-muted)] truncate mt-0.5">
-            {data.primary_ip ? String(data.primary_ip) : role}
-          </div>
-          {(ipVersions.length > 0 || vlans.length > 0) && (
-            <div className="flex items-center justify-between gap-1 mt-1.5">
-              <div className="flex items-center gap-1">
-                {ipVersions.includes(4) && (
-                  <span className="text-[9px] font-semibold px-1 rounded bg-indigo-500/15 text-indigo-300">v4</span>
-                )}
-                {ipVersions.includes(6) && (
-                  <span className="text-[9px] font-semibold px-1 rounded bg-teal-500/20 text-teal-300">v6</span>
+
+          {showIps && orderedIps.length > 0 ? (
+            <div className="mt-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[10px] font-mono text-[var(--fg-muted)] truncate" title={allIpsTooltip}>
+                  {orderedIps[0].ip_address}
+                </span>
+                {extraIps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIpsExpanded((v) => !v);
+                    }}
+                    title={allIpsTooltip}
+                    className="nodrag nopan text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/30 border border-indigo-500/30 shrink-0"
+                  >
+                    {ipsExpanded ? '−' : `+${extraIps.length}`}
+                  </button>
                 )}
               </div>
-              {vlans.length > 0 && (
-                <div className="flex items-center gap-1">
-                  {vlans.slice(0, 4).map((v) => (
-                    <span
-                      key={v.id}
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: v.color || '#6366f1' }}
-                      title={`VLAN ${v.vlan_id}`}
-                    />
+              {ipsExpanded && extraIps.length > 0 && (
+                <div className="mt-1.5 pt-1.5 border-t border-[var(--border)] space-y-0.5">
+                  {extraIps.map((ip) => (
+                    <div key={ip.id} className="flex items-center justify-between gap-1.5 text-[9.5px] font-mono text-[var(--fg-muted)]">
+                      <span className="truncate">{ip.ip_address}</span>
+                      {ip.interface_name && (
+                        <span className="text-[8.5px] opacity-75 shrink-0">{ip.interface_name}</span>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}
             </div>
+          ) : (
+            <div className="text-[10px] text-[var(--fg-muted)] truncate mt-0.5">{role}</div>
+          )}
+
+          {vlans.length > 0 && (
+            <div className="flex items-center gap-1 mt-1.5">
+              {vlans.slice(0, 5).map((v) => (
+                <span
+                  key={v.id}
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: v.color || '#6366f1' }}
+                  title={`VLAN ${v.vlan_id}`}
+                />
+              ))}
+            </div>
           )}
         </div>
       </div>
-      <Handle id="right" type="source" position={Position.Right} className="!bg-indigo-400 !w-2 !h-2 !border !border-[var(--surface)] opacity-60 hover:opacity-100" />
-      <Handle id="bottom" type="source" position={Position.Bottom} className="!bg-indigo-400 !w-2.5 !h-2.5 !border-2 !border-[var(--surface)]" />
+      <Handle id="right" type="source" position={Position.Right} className="canvas-handle" />
+      <Handle id="bottom" type="source" position={Position.Bottom} className="canvas-handle" />
     </div>
   );
 };
@@ -137,7 +192,7 @@ export const WirelessNode: React.FC<NodeProps> = ({ data, selected }) => {
         selected ? 'ring-2 ring-violet-400/50' : ''
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >
-      <Handle id="top" type="target" position={Position.Top} className="!bg-violet-400 !w-2 !h-2" />
+      <Handle id="top" type="target" position={Position.Top} className="canvas-handle" />
       <div className="flex items-center gap-2">
         <Wifi className="w-4 h-4 text-violet-400 shrink-0" />
         <div className="min-w-0">
@@ -160,7 +215,7 @@ export const VPNNode: React.FC<NodeProps> = ({ data, selected }) => {
         selected ? 'ring-2 ring-amber-400/50' : ''
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >
-      <Handle id="top" type="target" position={Position.Top} className="!bg-amber-400 !w-2 !h-2" />
+      <Handle id="top" type="target" position={Position.Top} className="canvas-handle" />
       <div className="flex items-center gap-2">
         <Shield className="w-4 h-4 text-amber-400 shrink-0" />
         <div className="min-w-0">
