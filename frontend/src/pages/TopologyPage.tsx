@@ -9,6 +9,7 @@ import {
   Node,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -20,6 +21,8 @@ import {
   Crosshair,
   Download,
   Eye,
+  Hand,
+  MousePointer2,
   Plus,
   RefreshCw,
   Save,
@@ -199,6 +202,7 @@ const TopologyCanvasInner: React.FC = () => {
   const [showVpns, setShowVpns] = useState(true);
   const [showZones, setShowZones] = useState(true);
   const [showEdgeLabels, setShowEdgeLabels] = useState(true);
+  const [dragMode, setDragMode] = useState<'select' | 'pan'>('select');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
 
   const [canvasSearch, setCanvasSearch] = useState('');
@@ -212,6 +216,8 @@ const TopologyCanvasInner: React.FC = () => {
   const [scopeKey, setScopeKey] = useState('');
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const nodesRef = useRef<Node[]>([]);
+  nodesRef.current = nodes;
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
   const [saving, setSaving] = useState(false);
@@ -285,16 +291,48 @@ const TopologyCanvasInner: React.FC = () => {
       const combined = [...annNodes, ...rawNodes];
 
       if (overridePositions && Object.keys(overridePositions).length > 0) {
-        const applied = combined.map((n) =>
-          overridePositions[n.id] ? { ...n, position: overridePositions[n.id] } : n
+        const missingNodes = combined.filter(
+          (n) => n.type !== 'zoneNode' && n.type !== 'noteNode' && !overridePositions[n.id]
         );
+        let fallbackMap = new Map<string, { x: number; y: number }>();
+        if (missingNodes.length > 0) {
+          const positionedAll = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+          positionedAll.forEach((n) => fallbackMap.set(n.id, n.position));
+        }
+        const applied = combined.map((n) => {
+          if (overridePositions[n.id]) {
+            return { ...n, position: overridePositions[n.id] };
+          }
+          const fb = fallbackMap.get(n.id);
+          return fb ? { ...n, position: fb } : n;
+        });
         setNodes(applied);
         setEdges(rawEdges);
         return;
       }
 
       if (res.has_saved_layout && !forceAutoLayout) {
-        setNodes(combined);
+        // If some nodes don't have saved coords yet, compute fallback positions only for them
+        const unsaved = combined.filter(
+          (n) =>
+            n.type !== 'zoneNode' &&
+            n.type !== 'noteNode' &&
+            n.position.x === 0 &&
+            n.position.y === 0
+        );
+        if (unsaved.length > 0 && unsaved.length < rawNodes.length) {
+          const positionedAll = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+          const posById = new Map(positionedAll.map((n) => [n.id, n.position]));
+          setNodes(
+            combined.map((n) =>
+              n.position.x === 0 && n.position.y === 0 && posById.has(n.id)
+                ? { ...n, position: posById.get(n.id)! }
+                : n
+            )
+          );
+        } else {
+          setNodes(combined);
+        }
         setEdges(rawEdges);
       } else {
         const positioned = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
@@ -391,21 +429,62 @@ const TopologyCanvasInner: React.FC = () => {
     [canEdit, nodes]
   );
 
-  const handleNodeDragStop = useCallback(
-    async (_: any, node: Node) => {
-      if (!canEdit) return;
-      if ((node.type === 'zoneNode' || node.type === 'noteNode') && node.data?.annotation_id) {
-        const width = typeof node.measured?.width === 'number' ? node.measured.width : undefined;
-        const height = typeof node.measured?.height === 'number' ? node.measured.height : undefined;
-        await api.put(`/topology/annotations/${node.data.annotation_id}`, {
-          x: node.position.x,
-          y: node.position.y,
+  const reloadPreservingPositions = useCallback(async () => {
+    const currentPositions: Record<string, { x: number; y: number }> = {};
+    nodesRef.current.forEach((n) => {
+      if (n.type !== 'zoneNode' && n.type !== 'noteNode') {
+        currentPositions[n.id] = { x: n.position.x, y: n.position.y };
+      }
+    });
+    await loadTopology(false, currentPositions);
+  }, [loadTopology]);
+
+  const persistMovedNodes = useCallback(
+    async (movedNodes: Node[]) => {
+      if (!canEdit || movedNodes.length === 0) return;
+      const movedMap = new Map(movedNodes.map((n) => [n.id, n]));
+
+      // Persist any moved annotations (zones / notes)
+      const movedAnns = movedNodes.filter(
+        (n) => (n.type === 'zoneNode' || n.type === 'noteNode') && n.data?.annotation_id
+      );
+      for (const ann of movedAnns) {
+        const width = typeof ann.measured?.width === 'number' ? ann.measured.width : undefined;
+        const height = typeof ann.measured?.height === 'number' ? ann.measured.height : undefined;
+        await api.put(`/topology/annotations/${ann.data.annotation_id}`, {
+          x: ann.position.x,
+          y: ann.position.y,
           ...(width ? { width } : {}),
           ...(height ? { height } : {}),
         }).catch(() => {});
       }
+
+      // Auto-save all device/group node positions if any non-annotation node moved
+      const hasLayoutMove = movedNodes.some((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
+      if (hasLayoutMove && scopeKey) {
+        const deviceOrGroupNodes = nodesRef.current.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
+        const positions = deviceOrGroupNodes.map((n) => {
+          const updated = movedMap.get(n.id) || n;
+          return { node_id: n.id, x: updated.position.x, y: updated.position.y };
+        });
+        await api.put('/topology/layout', { mode, scope_key: scopeKey, positions }).catch(() => {});
+      }
     },
-    [canEdit]
+    [canEdit, mode, scopeKey]
+  );
+
+  const handleNodeDragStop = useCallback(
+    async (_: any, node: Node, draggedNodes: Node[]) => {
+      await persistMovedNodes(draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node]);
+    },
+    [persistMovedNodes]
+  );
+
+  const handleSelectionDragStop = useCallback(
+    async (_: any, draggedNodes: Node[]) => {
+      await persistMovedNodes(draggedNodes);
+    },
+    [persistMovedNodes]
   );
 
   const handleSaveLayout = async () => {
@@ -688,6 +767,26 @@ const TopologyCanvasInner: React.FC = () => {
 
         {/* Layer Toggles & Focus indicator */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex rounded-md border bg-[var(--surface)] p-0.5">
+            <button
+              onClick={() => setDragMode('select')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
+                dragMode === 'select' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+              title="Drag to box-select multiple cards (middle/right-drag to pan)"
+            >
+              <MousePointer2 className="w-3 h-3" /> Select
+            </button>
+            <button
+              onClick={() => setDragMode('pan')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
+                dragMode === 'pan' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+              title="Drag to pan canvas (hold Shift + drag to box-select)"
+            >
+              <Hand className="w-3 h-3" /> Pan
+            </button>
+          </div>
           {focusNodeId && (
             <button
               onClick={() => setFocusNodeId(null)}
@@ -727,6 +826,11 @@ const TopologyCanvasInner: React.FC = () => {
           onEdgesChange={onEdgesChange}
           onConnect={handleConnect}
           onNodeDragStop={handleNodeDragStop}
+          onSelectionDragStop={handleSelectionDragStop}
+          selectionOnDrag={dragMode === 'select'}
+          selectionMode={SelectionMode.Partial}
+          panOnDrag={dragMode === 'pan' ? true : [1, 2]}
+          multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
           connectionMode={ConnectionMode.Loose}
           onNodeClick={(_, node) => {
             setSelectedNode(node);
@@ -776,7 +880,7 @@ const TopologyCanvasInner: React.FC = () => {
         canEdit={canEdit}
         onClose={() => { setSelectedNode(null); setSelectedEdge(null); }}
         onFocusNode={(nid) => setFocusNodeId((curr) => (curr === nid ? null : nid))}
-        onMutated={async () => { await loadTopology(false); }}
+        onMutated={reloadPreservingPositions}
       />
 
       {/* Modals */}
@@ -786,7 +890,7 @@ const TopologyCanvasInner: React.FC = () => {
         targetDevice={connectPair?.target || null}
         vlans={vlans}
         onClose={() => setConnectPair(null)}
-        onCreated={async () => { await loadTopology(false); }}
+        onCreated={reloadPreservingPositions}
       />
 
       <QuickAddDeviceModal
@@ -794,7 +898,7 @@ const TopologyCanvasInner: React.FC = () => {
         sites={sites}
         defaultSiteId={siteId}
         onClose={() => setAddDeviceOpen(false)}
-        onCreated={async () => { await loadTopology(true); }}
+        onCreated={reloadPreservingPositions}
       />
 
       {addAnnKind && (
@@ -804,7 +908,7 @@ const TopologyCanvasInner: React.FC = () => {
           mode={mode}
           scopeKey={scopeKey}
           onClose={() => setAddAnnKind(null)}
-          onCreated={async () => { await loadTopology(false); }}
+          onCreated={reloadPreservingPositions}
         />
       )}
 
