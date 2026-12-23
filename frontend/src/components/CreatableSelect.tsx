@@ -74,6 +74,11 @@ export const CreatableSelect: React.FC<CreatableSelectProps> = ({
       }}
       className={className}
     >
+      {normalizedOptions.length === 0 && (
+        <option value="" disabled>
+          No options — choose + Custom...
+        </option>
+      )}
       {normalizedOptions.map((opt) => (
         <option key={opt} value={opt}>
           {opt}

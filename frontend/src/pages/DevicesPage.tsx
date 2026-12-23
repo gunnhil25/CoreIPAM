@@ -34,6 +34,7 @@ export const DevicesPage: React.FC = () => {
   const [sites, setSites] = useState<Site[]>([]);
   const [racks, setRacks] = useState<Rack[]>([]);
   const [roleOptions, setRoleOptions] = useState<DeviceRoleOption[]>([]);
+  const [rolesLoaded, setRolesLoaded] = useState(false);
   const [manageRolesOpen, setManageRolesOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -66,7 +67,9 @@ export const DevicesPage: React.FC = () => {
     setSites(s);
     setRacks(r);
     setRoleOptions(ro);
+    setRolesLoaded(true);
     if (!siteId && s.length > 0) setSiteId(String(s[0].id));
+    return ro;
   };
 
   useEffect(() => {
@@ -77,7 +80,7 @@ export const DevicesPage: React.FC = () => {
     setError('');
     setEditing(null);
     setName('');
-    setRole('server');
+    setRole(roleOptions[0]?.name ?? '');
     setSiteId(sites[0] ? String(sites[0].id) : '');
     setRackId('');
     setRackUPos('');
@@ -146,12 +149,8 @@ export const DevicesPage: React.FC = () => {
     await load();
   };
 
-  const availableRoles = Array.from(
-    new Set([
-      ...(roleOptions.length > 0 ? roleOptions.map((r) => r.name) : PRESET_ROLES),
-      ...devices.map((d) => d.role),
-    ])
-  );
+  const managedRoleNames = rolesLoaded ? roleOptions.map((r) => r.name) : PRESET_ROLES;
+  const availableRoles = Array.from(new Set([...managedRoleNames, ...devices.map((d) => d.role)]));
 
   const filtered = devices.filter(
     (d) =>
@@ -396,7 +395,7 @@ export const DevicesPage: React.FC = () => {
                 required
                 value={role}
                 onChange={setRole}
-                options={roleOptions.length > 0 ? roleOptions.map((r) => r.name) : PRESET_ROLES}
+                options={managedRoleNames}
                 placeholder="e.g. firewall, ups, pdu..."
               />
             </label>
@@ -460,10 +459,12 @@ export const DevicesPage: React.FC = () => {
         roles={roleOptions}
         onClose={() => setManageRolesOpen(false)}
         onChanged={async (renamedFrom, renamedTo) => {
+          const updatedRoles = await load();
           if (renamedFrom && renamedTo && role === renamedFrom) {
             setRole(renamedTo);
+          } else if (role && !updatedRoles.some((r) => r.name === role) && !editing) {
+            setRole(updatedRoles[0]?.name ?? '');
           }
-          await load();
         }}
       />
     </div>
