@@ -1,25 +1,17 @@
 export type SubnetStatus = 'active' | 'reserved' | 'planned';
 export type IPStatus = 'static' | 'dhcp' | 'reserved' | 'deprecated';
-export type DeviceRole =
-  | 'router'
-  | 'switch'
-  | 'ap'
-  | 'server'
-  | 'vm'
-  | 'lxc'
-  | 'nas'
-  | 'iot'
-  | 'workstation'
-  | 'other';
-export type LinkType = 'ethernet' | 'fiber' | 'wireless' | 'vpn' | 'virtual';
-export type WirelessSecurity = 'WPA3' | 'WPA2/WPA3' | 'Open' | 'Captive Portal';
-export type VPNProtocol = 'WireGuard' | 'Tailscale' | 'OpenVPN' | 'IPsec';
+export type DeviceRole = string;
+export type LinkType = string;
+export type WirelessSecurity = string;
+export type VPNProtocol = string;
+export type CustomFields = Record<string, string>;
 
 export interface Site {
   id: number;
   name: string;
   location?: string | null;
   description?: string | null;
+  custom_fields?: CustomFields;
   created_at: string;
   updated_at: string;
   rack_count: number;
@@ -34,6 +26,7 @@ export interface Rack {
   site_id: number;
   total_u_height: number;
   description?: string | null;
+  custom_fields?: CustomFields;
   site_name?: string | null;
   used_u: number;
   device_count: number;
@@ -46,6 +39,7 @@ export interface VLAN {
   description?: string | null;
   site_id: number;
   color: string;
+  custom_fields?: CustomFields;
   site_name?: string | null;
   subnet_count: number;
 }
@@ -53,6 +47,7 @@ export interface VLAN {
 export interface Subnet {
   id: number;
   cidr: string;
+  ip_version: 4 | 6;
   site_id: number;
   vlan_id?: number | null;
   gateway_ip?: string | null;
@@ -60,11 +55,14 @@ export interface Subnet {
   dhcp_end?: string | null;
   status: SubnetStatus;
   description?: string | null;
+  custom_fields?: CustomFields;
   site_name?: string | null;
   vlan_name?: string | null;
   vlan_tag?: number | null;
   vlan_color?: string | null;
   total_usable: number;
+  total_usable_display: string;
+  supports_grid: boolean;
   allocated_count: number;
   utilization_pct: number;
   next_available_ip?: string | null;
@@ -88,16 +86,19 @@ export interface SubnetGridSlot {
 
 export interface SubnetGridResponse {
   subnet: Subnet;
+  supports_grid: boolean;
   page: number;
   total_pages: number;
   page_cidr: string;
   slots: SubnetGridSlot[];
+  allocated_ips: SubnetGridSlot[];
 }
 
 export interface IPAddress {
   id: number;
   ip_address: string;
   ip_int: number;
+  ip_version: 4 | 6;
   subnet_id: number;
   status: IPStatus;
   hostname?: string | null;
@@ -106,6 +107,7 @@ export interface IPAddress {
   interface_name?: string | null;
   access_url?: string | null;
   description?: string | null;
+  custom_fields?: CustomFields;
   subnet_cidr?: string | null;
   site_name?: string | null;
   device_name?: string | null;
@@ -126,6 +128,7 @@ export interface Device {
   management_url?: string | null;
   parent_device_id?: number | null;
   notes?: string | null;
+  custom_fields?: CustomFields;
   site_name?: string | null;
   rack_name?: string | null;
   primary_ip_address?: string | null;
@@ -149,6 +152,7 @@ export interface Link {
   tagged_vlan_ids: number[];
   tagged_vlan_tags: number[];
   notes?: string | null;
+  custom_fields?: CustomFields;
 }
 
 export interface WirelessSSID {
@@ -165,6 +169,7 @@ export interface WirelessSSID {
   ap_device_names: string[];
   hidden: boolean;
   notes?: string | null;
+  custom_fields?: CustomFields;
 }
 
 export interface VPNPeer {
@@ -186,6 +191,7 @@ export interface VPN {
   gateway_device_name?: string | null;
   peers: VPNPeer[];
   notes?: string | null;
+  custom_fields?: CustomFields;
 }
 
 export interface AuditLog {
@@ -219,8 +225,39 @@ export interface SearchResultItem {
   href: string;
 }
 
+export type TopologyMode = 'physical' | 'logical' | 'rack' | 'site';
+export type LayoutDirection = 'DOWN' | 'RIGHT' | 'COMPACT';
+export type AnnotationKind = 'zone' | 'note';
+
+export interface TopologyAnnotation {
+  id: number;
+  view_mode: TopologyMode;
+  scope_key: string;
+  kind: AnnotationKind;
+  label: string;
+  text?: string | null;
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface TopologyView {
+  id: number;
+  name: string;
+  description?: string | null;
+  view_mode: TopologyMode;
+  layout_direction: LayoutDirection;
+  filters: Record<string, any>;
+  positions: Record<string, { x: number; y: number }>;
+  annotations: Array<Record<string, any>>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TopologyResponse {
-  mode: 'physical' | 'logical';
+  mode: TopologyMode;
   scope_key: string;
   has_saved_layout: boolean;
   nodes: Array<{
@@ -239,6 +276,7 @@ export interface TopologyResponse {
     animated?: boolean;
     data?: Record<string, any>;
   }>;
+  annotations: TopologyAnnotation[];
 }
 
 export type UserRole = 'admin' | 'editor' | 'viewer';

@@ -1,0 +1,436 @@
+import React, { useEffect, useState } from 'react';
+import { Edge, Node } from '@xyflow/react';
+import { Crosshair, ExternalLink, Pencil, Trash2 } from 'lucide-react';
+import { api } from '../../api/client';
+import { DeviceRole, LinkType, VLAN } from '../../types';
+import { SlideDrawer } from '../SlideDrawer';
+import { Badge } from '../Badge';
+import { CustomFieldsBadges } from '../CustomFieldsEditor';
+
+interface CanvasInspectorProps {
+  selectedNode: Node | null;
+  selectedEdge: Edge | null;
+  vlans: VLAN[];
+  canEdit: boolean;
+  onClose: () => void;
+  onFocusNode: (nodeId: string) => void;
+  onMutated: () => Promise<void>;
+}
+
+const DEVICE_ROLES: DeviceRole[] = ['router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other'];
+const LINK_TYPES: LinkType[] = ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual', 'lag', 'other'];
+
+export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
+  selectedNode,
+  selectedEdge,
+  vlans,
+  canEdit,
+  onClose,
+  onFocusNode,
+  onMutated,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  // Device edit fields
+  const [devName, setDevName] = useState('');
+  const [devRole, setDevRole] = useState<DeviceRole>('server');
+  const [devMgmtUrl, setDevMgmtUrl] = useState('');
+  const [devNotes, setDevNotes] = useState('');
+
+  // Edge (Link) edit fields
+  const [linkType, setLinkType] = useState<LinkType>('ethernet');
+  const [speed, setSpeed] = useState('');
+  const [srcIface, setSrcIface] = useState('');
+  const [dstIface, setDstIface] = useState('');
+  const [untaggedVlanId, setUntaggedVlanId] = useState('');
+  const [linkNotes, setLinkNotes] = useState('');
+
+  // Annotation edit fields
+  const [annLabel, setAnnLabel] = useState('');
+  const [annText, setAnnText] = useState('');
+  const [annColor, setAnnColor] = useState('#6366f1');
+
+  useEffect(() => {
+    setEditing(false);
+    setError('');
+    if (selectedNode?.data?.kind === 'device') {
+      setDevName(String(selectedNode.data.label || ''));
+      setDevRole((selectedNode.data.role as DeviceRole) || 'server');
+      setDevMgmtUrl(String(selectedNode.data.management_url || ''));
+      setDevNotes(String(selectedNode.data.notes || ''));
+    } else if (selectedNode?.data?.kind === 'zone' || selectedNode?.data?.kind === 'note') {
+      setAnnLabel(String(selectedNode.data.label || ''));
+      setAnnText(String(selectedNode.data.text || ''));
+      setAnnColor(String(selectedNode.data.color || '#6366f1'));
+    } else if (selectedEdge?.data?.kind === 'link') {
+      setLinkType((selectedEdge.data.link_type as LinkType) || 'ethernet');
+      setSpeed(String(selectedEdge.data.speed || ''));
+      setSrcIface(String(selectedEdge.data.source_interface || ''));
+      setDstIface(String(selectedEdge.data.target_interface || ''));
+      setUntaggedVlanId(selectedEdge.data.untagged_vlan_id ? String(selectedEdge.data.untagged_vlan_id) : '');
+      setLinkNotes(String(selectedEdge.data.notes || ''));
+    }
+  }, [selectedNode, selectedEdge]);
+
+  const handleSaveDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNode?.data?.device_id) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.put(`/devices/${selectedNode.data.device_id}`, {
+        name: devName,
+        role: devRole,
+        management_url: devMgmtUrl || null,
+        notes: devNotes || null,
+      });
+      setEditing(false);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteDevice = async () => {
+    if (!selectedNode?.data?.device_id) return;
+    if (!confirm(`Delete device '${selectedNode.data.label}' and its links?`)) return;
+    await api.del(`/devices/${selectedNode.data.device_id}`);
+    await onMutated();
+    onClose();
+  };
+
+  const handleSaveLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEdge?.data?.link_id) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.put(`/links/${selectedEdge.data.link_id}`, {
+        link_type: linkType,
+        speed: speed || null,
+        source_interface: srcIface,
+        target_interface: dstIface,
+        untagged_vlan_id: untaggedVlanId ? Number(untaggedVlanId) : null,
+        notes: linkNotes || null,
+      });
+      setEditing(false);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteLink = async () => {
+    if (!selectedEdge?.data?.link_id) return;
+    if (!confirm('Delete this link?')) return;
+    await api.del(`/links/${selectedEdge.data.link_id}`);
+    await onMutated();
+    onClose();
+  };
+
+  const handleSaveAnnotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNode?.data?.annotation_id) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.put(`/topology/annotations/${selectedNode.data.annotation_id}`, {
+        label: annLabel,
+        text: annText || null,
+        color: annColor,
+      });
+      setEditing(false);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAnnotation = async () => {
+    if (!selectedNode?.data?.annotation_id) return;
+    await api.del(`/topology/annotations/${selectedNode.data.annotation_id}`);
+    await onMutated();
+    onClose();
+  };
+
+  const open = Boolean(selectedNode || selectedEdge);
+  const title = selectedNode
+    ? String(selectedNode.data?.label || '')
+    : selectedEdge
+      ? String(selectedEdge.label || 'Connection')
+      : '';
+  const subtitle = selectedNode
+    ? String(selectedNode.data?.kind || selectedNode.data?.role || '')
+    : selectedEdge
+      ? String(selectedEdge.data?.link_type || 'link')
+      : '';
+
+  return (
+    <SlideDrawer open={open} onClose={onClose} title={title} subtitle={subtitle}>
+      <div className="space-y-4 text-xs">
+        {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
+
+        {selectedNode?.data?.kind === 'device' && !editing && (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => onFocusNode(selectedNode.id)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500"
+              >
+                <Crosshair className="w-3.5 h-3.5 text-indigo-400" /> Focus Neighbors
+              </button>
+              {canEdit && (
+                <>
+                  <button
+                    onClick={() => setEditing(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Quick Edit
+                  </button>
+                  <button
+                    onClick={handleDeleteDevice}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div><div className="text-[var(--fg-muted)]">Role</div><div className="mt-0.5"><Badge label={String(selectedNode.data.role)} tone="static" /></div></div>
+              <div><div className="text-[var(--fg-muted)]">Primary IP</div><div className="font-mono mt-0.5 truncate">{String(selectedNode.data.primary_ip || '—')}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Site</div><div className="mt-0.5">{String(selectedNode.data.site_name || '—')}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Rack</div><div className="mt-0.5">{String(selectedNode.data.rack_label || '—')}</div></div>
+              {Boolean(selectedNode.data.manufacturer || selectedNode.data.model) && (
+                <div className="col-span-2">
+                  <div className="text-[var(--fg-muted)]">Hardware</div>
+                  <div className="mt-0.5">{[selectedNode.data.manufacturer, selectedNode.data.model].filter(Boolean).join(' ')}</div>
+                </div>
+              )}
+            </div>
+
+            {Boolean(selectedNode.data.management_url) && (
+              <a
+                href={String(selectedNode.data.management_url)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600"
+              >
+                Open Management URL <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+
+            {Array.isArray(selectedNode.data.ips) && selectedNode.data.ips.length > 0 && (
+              <div className="border-t pt-3">
+                <div className="text-[var(--fg-muted)] font-medium mb-2">Assigned IPv4 / IPv6 Addresses</div>
+                <div className="space-y-1.5">
+                  {selectedNode.data.ips.map((ip: any) => (
+                    <div key={ip.id} className="flex items-center justify-between gap-2 font-mono bg-[var(--surface-2)] rounded px-2.5 py-1.5">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className={`text-[9px] font-sans font-semibold px-1 rounded ${ip.ip_version === 6 ? 'bg-teal-500/20 text-teal-300' : 'bg-indigo-500/20 text-indigo-300'}`}>
+                          v{ip.ip_version || 4}
+                        </span>
+                        <span className="truncate">{ip.ip_address}</span>
+                        {ip.access_url && (
+                          <a href={ip.access_url} target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 shrink-0" title={ip.access_url}>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </span>
+                      <span className="text-[10px] text-[var(--fg-muted)] shrink-0">{ip.interface_name || ip.status}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {Boolean(selectedNode.data.notes) && (
+              <div className="border-t pt-3 text-[var(--fg-muted)]">{String(selectedNode.data.notes)}</div>
+            )}
+            {Boolean(selectedNode.data.custom_fields && Object.keys(selectedNode.data.custom_fields).length > 0) && (
+              <div className="border-t pt-3">
+                <div className="text-[var(--fg-muted)] font-medium mb-1">Custom Fields</div>
+                <CustomFieldsBadges fields={selectedNode.data.custom_fields as Record<string, string>} />
+              </div>
+            )}
+          </>
+        )}
+
+        {selectedNode?.data?.kind === 'device' && editing && (
+          <form onSubmit={handleSaveDevice} className="space-y-3">
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Name *</span>
+              <input required value={devName} onChange={(e) => setDevName(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Role (pick or custom)</span>
+              <input required list="inspector-device-roles" value={devRole} onChange={(e) => setDevRole(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+              <datalist id="inspector-device-roles">
+                {DEVICE_ROLES.map((r) => <option key={r} value={r} />)}
+              </datalist>
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Management URL</span>
+              <input value={devMgmtUrl} onChange={(e) => setDevMgmtUrl(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Notes</span>
+              <textarea rows={3} value={devNotes} onChange={(e) => setDevNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditing(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+              <button type="submit" disabled={saving} className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Save</button>
+            </div>
+          </form>
+        )}
+
+        {(selectedNode?.data?.kind === 'zone' || selectedNode?.data?.kind === 'note') && (
+          <form onSubmit={handleSaveAnnotation} className="space-y-3">
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Title *</span>
+              <input required disabled={!canEdit} value={annLabel} onChange={(e) => setAnnLabel(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Text</span>
+              <textarea rows={4} disabled={!canEdit} value={annText} onChange={(e) => setAnnText(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Color</span>
+              <input type="color" disabled={!canEdit} value={annColor} onChange={(e) => setAnnColor(e.target.value)} className="mt-1 h-9 w-16 rounded border bg-transparent" />
+            </label>
+            {canEdit && (
+              <div className="flex items-center justify-between pt-2">
+                <button type="button" onClick={handleDeleteAnnotation} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">
+                  <Trash2 className="w-3.5 h-3.5" /> Delete
+                </button>
+                <button type="submit" disabled={saving} className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Save</button>
+              </div>
+            )}
+          </form>
+        )}
+
+        {selectedNode?.data?.kind === 'wireless' && (
+          <div className="space-y-2">
+            <div><span className="text-[var(--fg-muted)]">Security:</span> {String(selectedNode.data.security)}</div>
+            <div><span className="text-[var(--fg-muted)]">Bands:</span> {Array.isArray(selectedNode.data.bands) ? selectedNode.data.bands.join(', ') : ''}</div>
+            {Boolean(selectedNode.data.vlan_tag) && <div><span className="text-[var(--fg-muted)]">VLAN:</span> {String(selectedNode.data.vlan_tag)}</div>}
+            {Boolean(selectedNode.data.notes) && <p className="text-[var(--fg-muted)] border-t pt-2">{String(selectedNode.data.notes)}</p>}
+          </div>
+        )}
+
+        {selectedNode?.data?.kind === 'vpn' && (
+          <div className="space-y-2">
+            <div><span className="text-[var(--fg-muted)]">Protocol:</span> {String(selectedNode.data.protocol)}</div>
+            <div><span className="text-[var(--fg-muted)]">Tunnel Subnet:</span> <span className="font-mono">{String(selectedNode.data.tunnel_subnet || '—')}</span></div>
+            <div><span className="text-[var(--fg-muted)]">Endpoint:</span> <span className="font-mono">{String(selectedNode.data.endpoint || '—')}</span></div>
+            <div><span className="text-[var(--fg-muted)]">Peers:</span> {String(selectedNode.data.peer_count || 0)}</div>
+            {Boolean(selectedNode.data.notes) && <p className="text-[var(--fg-muted)] border-t pt-2">{String(selectedNode.data.notes)}</p>}
+          </div>
+        )}
+
+        {selectedNode?.data?.kind === 'group' && (
+          <div className="space-y-2">
+            <div><span className="text-[var(--fg-muted)]">Group Type:</span> {String(selectedNode.data.group_type || 'group')}</div>
+            {Boolean(selectedNode.data.subtitle) && <div><span className="text-[var(--fg-muted)]">Summary:</span> {String(selectedNode.data.subtitle)}</div>}
+            {Boolean(selectedNode.data.description) && <p className="text-[var(--fg-muted)] border-t pt-2">{String(selectedNode.data.description)}</p>}
+          </div>
+        )}
+
+        {selectedEdge && selectedEdge.data?.kind === 'link' && !editing && (
+          <>
+            {canEdit && (
+              <div className="flex items-center gap-2">
+                <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500">
+                  <Pencil className="w-3.5 h-3.5" /> Edit Link
+                </button>
+                <button onClick={handleDeleteLink} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Link
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div><div className="text-[var(--fg-muted)]">Link Type</div><div className="mt-0.5"><Badge label={String(selectedEdge.data.link_type)} tone="static" /></div></div>
+              <div><div className="text-[var(--fg-muted)]">Speed</div><div className="font-mono mt-0.5">{String(selectedEdge.data.speed || '—')}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Source Port</div><div className="font-mono mt-0.5">{String(selectedEdge.data.source_interface || '—')}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Target Port</div><div className="font-mono mt-0.5">{String(selectedEdge.data.target_interface || '—')}</div></div>
+              <div>
+                <div className="text-[var(--fg-muted)]">Untagged VLAN</div>
+                <div className="mt-0.5">{selectedEdge.data.untagged_vlan_tag ? `VLAN ${selectedEdge.data.untagged_vlan_tag}` : '—'}</div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-muted)]">Tagged VLANs</div>
+                <div className="font-mono mt-0.5">
+                  {Array.isArray(selectedEdge.data.tagged_vlan_tags) && selectedEdge.data.tagged_vlan_tags.length > 0
+                    ? selectedEdge.data.tagged_vlan_tags.join(', ')
+                    : '—'}
+                </div>
+              </div>
+            </div>
+            {Boolean(selectedEdge.data.notes) && (
+              <div className="border-t pt-3 text-[var(--fg-muted)]">{String(selectedEdge.data.notes)}</div>
+            )}
+          </>
+        )}
+
+        {selectedEdge && selectedEdge.data?.kind === 'link' && editing && (
+          <form onSubmit={handleSaveLink} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[var(--fg-muted)]">Type (pick or custom)</span>
+                <input required list="inspector-link-types" value={linkType} onChange={(e) => setLinkType(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+                <datalist id="inspector-link-types">
+                  {LINK_TYPES.map((t) => <option key={t} value={t} />)}
+                </datalist>
+              </label>
+              <label className="block">
+                <span className="text-[var(--fg-muted)]">Speed</span>
+                <input value={speed} onChange={(e) => setSpeed(e.target.value)} placeholder="10G, 2.5G, 1G" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+              </label>
+              <label className="block">
+                <span className="text-[var(--fg-muted)]">Source Port</span>
+                <input value={srcIface} onChange={(e) => setSrcIface(e.target.value)} placeholder="sfp+1" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+              </label>
+              <label className="block">
+                <span className="text-[var(--fg-muted)]">Target Port</span>
+                <input value={dstIface} onChange={(e) => setDstIface(e.target.value)} placeholder="eth0" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+              </label>
+              <label className="block col-span-2">
+                <span className="text-[var(--fg-muted)]">Untagged VLAN</span>
+                <select value={untaggedVlanId} onChange={(e) => setUntaggedVlanId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
+                  <option value="">None</option>
+                  {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id} · {v.name}</option>)}
+                </select>
+              </label>
+              <label className="block col-span-2">
+                <span className="text-[var(--fg-muted)]">Notes</span>
+                <textarea rows={2} value={linkNotes} onChange={(e) => setLinkNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditing(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+              <button type="submit" disabled={saving} className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Save Link</button>
+            </div>
+          </form>
+        )}
+
+        {selectedEdge && selectedEdge.data?.kind !== 'link' && (
+          <div className="text-[var(--fg-muted)]">
+            Implicit {String(selectedEdge.data?.link_type || 'logical')} connection ({String(selectedEdge.label || '')}).
+          </div>
+        )}
+      </div>
+    </SlideDrawer>
+  );
+};

@@ -1,107 +1,119 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
+  Connection,
+  ConnectionMode,
   Controls,
   Edge,
-  Handle,
   MiniMap,
   Node,
-  NodeProps,
-  Position,
   ReactFlow,
+  ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useReactFlow,
 } from '@xyflow/react';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { toPng, toSvg } from 'html-to-image';
-import { Download, ExternalLink, RefreshCw, Save, Shield, Wifi, Server, Router, Network, HardDrive, Monitor, Cpu } from 'lucide-react';
+import {
+  Bookmark,
+  Crosshair,
+  Download,
+  Eye,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  SquareDashed,
+  StickyNote,
+  X,
+} from 'lucide-react';
 import { api } from '../api/client';
-import { Site, TopologyResponse, VLAN } from '../types';
-import { SlideDrawer } from '../components/SlideDrawer';
-import { Badge } from '../components/Badge';
+import { useAuth } from '../context/AuthContext';
+import {
+  AnnotationKind,
+  LayoutDirection,
+  Site,
+  TopologyAnnotation,
+  TopologyMode,
+  TopologyResponse,
+  TopologyView,
+  VLAN,
+} from '../types';
+import { CANVAS_NODE_TYPES } from '../components/topology/CanvasNodes';
+import { CanvasInspector } from '../components/topology/CanvasInspector';
+import {
+  AddAnnotationModal,
+  ConnectLinkModal,
+  QuickAddDeviceModal,
+  SaveViewModal,
+} from '../components/topology/CanvasModals';
 
 const elk = new ELK();
 
-const ROLE_ICON: Record<string, React.FC<{ className?: string }>> = {
-  router: Router,
-  switch: Network,
-  ap: Wifi,
-  server: Server,
-  nas: HardDrive,
-  workstation: Monitor,
-  vm: Cpu,
-  lxc: Cpu,
-};
+function styleEdge(e: Edge, showLabels: boolean): Edge {
+  const linkType = String(e.data?.link_type || 'ethernet');
+  const speed = String(e.data?.speed || '').toUpperCase();
+  const isHighSpeed = speed.includes('10G') || speed.includes('25G') || speed.includes('40G') || speed.includes('100G');
 
-const DeviceNode: React.FC<NodeProps> = ({ data }) => {
-  const Icon = ROLE_ICON[String(data.role)] || Server;
-  return (
-    <div className="min-w-[180px] rounded-xl border bg-[var(--surface)] shadow-md px-3 py-2.5 hover:border-indigo-500 transition-colors">
-      <Handle type="target" position={Position.Top} className="!bg-indigo-500 !w-2 !h-2" />
-      <div className="flex items-center gap-2">
-        <div className="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-400 flex items-center justify-center shrink-0">
-          <Icon className="w-3.5 h-3.5" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-xs font-semibold truncate">{String(data.label)}</div>
-          <div className="text-[10px] font-mono text-[var(--fg-muted)] truncate">
-            {data.primary_ip ? String(data.primary_ip) : String(data.role)}
-          </div>
-        </div>
-      </div>
-      <Handle type="source" position={Position.Bottom} className="!bg-indigo-500 !w-2 !h-2" />
-    </div>
-  );
-};
+  let stroke = '#6366f1';
+  let strokeWidth = isHighSpeed ? 2.8 : 1.7;
+  let strokeDasharray: string | undefined;
 
-const GroupNode: React.FC<NodeProps> = ({ data }) => (
-  <div
-    className="w-full h-full rounded-2xl border-2 border-dashed p-3"
-    style={{ borderColor: String(data.color || '#6366f1'), backgroundColor: `${String(data.color || '#6366f1')}12` }}
-  >
-    <div className="text-[11px] font-semibold px-2 py-0.5 rounded inline-block text-white" style={{ backgroundColor: String(data.color || '#6366f1') }}>
-      {String(data.label)}
-    </div>
-  </div>
-);
+  if (linkType === 'fiber') {
+    stroke = '#06b6d4';
+    strokeWidth = isHighSpeed ? 3 : 2.2;
+  } else if (linkType === 'wireless') {
+    stroke = '#a855f7';
+    strokeDasharray = '5 4';
+  } else if (linkType === 'vpn') {
+    stroke = '#f59e0b';
+    strokeWidth = 2.2;
+    strokeDasharray = '6 4';
+  } else if (linkType === 'virtual') {
+    stroke = '#10b981';
+    strokeDasharray = '4 4';
+  }
 
-const WirelessNode: React.FC<NodeProps> = ({ data }) => (
-  <div className="min-w-[155px] rounded-xl border border-violet-500/40 bg-violet-500/10 px-3 py-2 shadow-sm">
-    <Handle type="target" position={Position.Top} className="!bg-violet-400 !w-2 !h-2" />
-    <div className="flex items-center gap-2">
-      <Wifi className="w-4 h-4 text-violet-400 shrink-0" />
-      <div className="min-w-0">
-        <div className="text-xs font-semibold truncate">{String(data.label)}</div>
-        <div className="text-[10px] text-[var(--fg-muted)]">{String(data.security)}</div>
-      </div>
-    </div>
-  </div>
-);
+  return {
+    ...e,
+    label: showLabels ? e.label : undefined,
+    style: { stroke, strokeWidth, ...(strokeDasharray ? { strokeDasharray } : {}) },
+    labelStyle: { fill: 'var(--fg)', fontSize: 10, fontWeight: 500 },
+    labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.92 },
+    labelBgPadding: [5, 3] as [number, number],
+    labelBgBorderRadius: 4,
+  };
+}
 
-const VPNNode: React.FC<NodeProps> = ({ data }) => (
-  <div className="min-w-[165px] rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 shadow-sm">
-    <Handle type="target" position={Position.Top} className="!bg-amber-400 !w-2 !h-2" />
-    <div className="flex items-center gap-2">
-      <Shield className="w-4 h-4 text-amber-400 shrink-0" />
-      <div className="min-w-0">
-        <div className="text-xs font-semibold truncate">{String(data.label)}</div>
-        <div className="text-[10px] text-[var(--fg-muted)] font-mono">{String(data.protocol)}</div>
-      </div>
-    </div>
-  </div>
-);
+function annotationToNode(a: TopologyAnnotation): Node {
+  return {
+    id: `ann-${a.id}`,
+    type: a.kind === 'note' ? 'noteNode' : 'zoneNode',
+    position: { x: a.x, y: a.y },
+    style: { width: a.width, height: a.height },
+    zIndex: a.kind === 'zone' ? -10 : 5,
+    data: {
+      kind: a.kind,
+      annotation_id: a.id,
+      label: a.label,
+      text: a.text || '',
+      color: a.color,
+    },
+  };
+}
 
-const nodeTypes = {
-  deviceNode: DeviceNode,
-  groupNode: GroupNode,
-  wirelessNode: WirelessNode,
-  vpnNode: VPNNode,
-};
+async function layoutWithElk(
+  rawNodes: Node[],
+  rawEdges: Edge[],
+  direction: LayoutDirection
+): Promise<Node[]> {
+  const layoutNodes = rawNodes.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
+  const annotationNodes = rawNodes.filter((n) => n.type === 'zoneNode' || n.type === 'noteNode');
 
-async function layoutWithElk(rawNodes: Node[], rawEdges: Edge[]): Promise<Node[]> {
-  const topLevelNodes = rawNodes.filter((n) => !n.parentId);
+  const topLevelNodes = layoutNodes.filter((n) => !n.parentId);
   const childrenByParent = new Map<string, Node[]>();
-  rawNodes.forEach((n) => {
+  layoutNodes.forEach((n) => {
     if (n.parentId) {
       const list = childrenByParent.get(n.parentId) || [];
       list.push(n);
@@ -114,25 +126,33 @@ async function layoutWithElk(rawNodes: Node[], rawEdges: Edge[]): Promise<Node[]
     if (kids.length > 0) {
       return {
         id: n.id,
-        layoutOptions: { 'elk.padding': '[top=42,left=24,bottom=24,right=24]' },
+        layoutOptions: { 'elk.padding': '[top=46,left=24,bottom=24,right=24]' },
         children: kids.map(buildElkNode),
       };
     }
     return {
       id: n.id,
-      width: n.type === 'groupNode' ? 240 : 190,
-      height: n.type === 'groupNode' ? 140 : 62,
+      width: n.type === 'groupNode' ? 250 : 210,
+      height: n.type === 'groupNode' ? 140 : 78,
     };
   };
 
+  const layoutOptions: Record<string, string> =
+    direction === 'COMPACT'
+      ? {
+          'elk.algorithm': 'box',
+          'elk.spacing.nodeNode': '32',
+        }
+      : {
+          'elk.algorithm': 'layered',
+          'elk.direction': direction,
+          'elk.spacing.nodeNode': '48',
+          'elk.layered.spacing.nodeNodeBetweenLayers': '76',
+        };
+
   const graph = {
     id: 'root',
-    layoutOptions: {
-      'elk.algorithm': 'layered',
-      'elk.direction': 'DOWN',
-      'elk.spacing.nodeNode': '48',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '72',
-    },
+    layoutOptions,
     children: topLevelNodes.map(buildElkNode),
     edges: rawEdges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   };
@@ -148,7 +168,7 @@ async function layoutWithElk(rawNodes: Node[], rawEdges: Edge[]): Promise<Node[]
   };
   collect(laidOut);
 
-  return rawNodes.map((n) => {
+  const positioned = layoutNodes.map((n) => {
     const info = posMap.get(n.id);
     if (!info) return n;
     const isGroup = n.type === 'groupNode' || (childrenByParent.get(n.id)?.length || 0) > 0;
@@ -158,68 +178,238 @@ async function layoutWithElk(rawNodes: Node[], rawEdges: Edge[]): Promise<Node[]
       style: isGroup && info.width && info.height ? { width: info.width, height: info.height } : n.style,
     };
   });
+
+  return [...annotationNodes, ...positioned];
 }
 
-export const TopologyPage: React.FC = () => {
-  const [mode, setMode] = useState<'physical' | 'logical'>('physical');
+const TopologyCanvasInner: React.FC = () => {
+  const { user } = useAuth();
+  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const { fitView } = useReactFlow();
+
+  const [mode, setMode] = useState<TopologyMode>('physical');
+  const [layoutDir, setLayoutDir] = useState<LayoutDirection>('DOWN');
   const [siteId, setSiteId] = useState('');
   const [vlanId, setVlanId] = useState('');
   const [role, setRole] = useState('');
+  const [ipStack, setIpStack] = useState<'all' | 'v4' | 'v6' | 'dual'>('all');
+
+  const [showWireless, setShowWireless] = useState(true);
+  const [showVpns, setShowVpns] = useState(true);
+  const [showZones, setShowZones] = useState(true);
+  const [showEdgeLabels, setShowEdgeLabels] = useState(true);
+  const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+
+  const [canvasSearch, setCanvasSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+
   const [sites, setSites] = useState<Site[]>([]);
   const [vlans, setVlans] = useState<VLAN[]>([]);
+  const [views, setViews] = useState<TopologyView[]>([]);
+  const [activeViewId, setActiveViewId] = useState('');
+
   const [scopeKey, setScopeKey] = useState('');
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Modals
+  const [connectPair, setConnectPair] = useState<{
+    source: { id: number; label: string };
+    target: { id: number; label: string };
+  } | null>(null);
+  const [addDeviceOpen, setAddDeviceOpen] = useState(false);
+  const [addAnnKind, setAddAnnKind] = useState<AnnotationKind | null>(null);
+  const [saveViewOpen, setSaveViewOpen] = useState(false);
+
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    Promise.all([api.get<Site[]>('/sites'), api.get<VLAN[]>('/vlans')]).then(([s, v]) => {
-      setSites(s);
-      setVlans(v);
-    }).catch(() => {});
+  const loadMeta = useCallback(async () => {
+    const [s, v, tv] = await Promise.all([
+      api.get<Site[]>('/sites'),
+      api.get<VLAN[]>('/vlans'),
+      api.get<TopologyView[]>('/topology/views'),
+    ]);
+    setSites(s);
+    setVlans(v);
+    setViews(tv);
   }, []);
 
-  const loadTopology = useCallback(async (forceAutoLayout = false) => {
-    const params = new URLSearchParams({ mode });
-    if (siteId) params.set('site_id', siteId);
-    if (vlanId) params.set('vlan_id', vlanId);
-    if (role) params.set('role', role);
+  useEffect(() => {
+    loadMeta().catch(() => {});
+  }, [loadMeta]);
 
-    const res = await api.get<TopologyResponse>(`/topology?${params.toString()}`);
-    setScopeKey(res.scope_key);
+  const loadTopology = useCallback(
+    async (
+      forceAutoLayout = false,
+      overridePositions?: Record<string, { x: number; y: number }>,
+      overrideDir?: LayoutDirection
+    ) => {
+      const params = new URLSearchParams({ mode });
+      if (siteId) params.set('site_id', siteId);
+      if (vlanId) params.set('vlan_id', vlanId);
+      if (role) params.set('role', role);
 
-    const rawNodes = res.nodes as Node[];
-    const rawEdges = res.edges.map((e) => ({
-      ...e,
-      style: { stroke: '#6366f1', strokeWidth: 1.5 },
-      labelStyle: { fill: 'var(--fg-muted)', fontSize: 10 },
-      labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
-    })) as Edge[];
+      const res = await api.get<TopologyResponse>(`/topology?${params.toString()}`);
+      setScopeKey(res.scope_key);
 
-    if (res.has_saved_layout && !forceAutoLayout) {
-      setNodes(rawNodes);
-      setEdges(rawEdges);
-    } else {
-      const positioned = await layoutWithElk(rawNodes, rawEdges);
-      setNodes(positioned);
-      setEdges(rawEdges);
-    }
-  }, [mode, siteId, vlanId, role, setNodes, setEdges]);
+      let rawNodes = res.nodes as Node[];
+      let rawEdges = res.edges as Edge[];
+
+      // Client-side layer & IP stack filtering
+      if (!showWireless) {
+        rawNodes = rawNodes.filter((n) => n.type !== 'wirelessNode');
+      }
+      if (!showVpns) {
+        rawNodes = rawNodes.filter((n) => n.type !== 'vpnNode');
+      }
+      if (ipStack !== 'all') {
+        rawNodes = rawNodes.filter((n) => {
+          if (n.type !== 'deviceNode') return true;
+          const vers = Array.isArray(n.data?.ip_versions) ? (n.data.ip_versions as number[]) : [];
+          if (ipStack === 'v4') return vers.includes(4);
+          if (ipStack === 'v6') return vers.includes(6);
+          return vers.includes(4) && vers.includes(6);
+        });
+      }
+
+      const visibleIds = new Set(rawNodes.map((n) => n.id));
+      rawEdges = rawEdges
+        .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
+        .map((e) => styleEdge(e, showEdgeLabels));
+
+      const annNodes = showZones ? (res.annotations || []).map(annotationToNode) : [];
+      const combined = [...annNodes, ...rawNodes];
+
+      if (overridePositions && Object.keys(overridePositions).length > 0) {
+        const applied = combined.map((n) =>
+          overridePositions[n.id] ? { ...n, position: overridePositions[n.id] } : n
+        );
+        setNodes(applied);
+        setEdges(rawEdges);
+        return;
+      }
+
+      if (res.has_saved_layout && !forceAutoLayout) {
+        setNodes(combined);
+        setEdges(rawEdges);
+      } else {
+        const positioned = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+        setNodes(positioned);
+        setEdges(rawEdges);
+      }
+    },
+    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, setNodes, setEdges]
+  );
 
   useEffect(() => {
     loadTopology(false).catch(() => {});
   }, [loadTopology]);
 
+  // Compute focus/spotlight visual state
+  const { displayNodes, displayEdges } = useMemo(() => {
+    if (!focusNodeId) {
+      return { displayNodes: nodes, displayEdges: edges };
+    }
+    const neighborIds = new Set<string>([focusNodeId]);
+    const connectedEdgeIds = new Set<string>();
+    edges.forEach((e) => {
+      if (e.source === focusNodeId || e.target === focusNodeId) {
+        neighborIds.add(e.source);
+        neighborIds.add(e.target);
+        connectedEdgeIds.add(e.id);
+      }
+    });
+    const dNodes = nodes.map((n) => {
+      if (n.type === 'zoneNode' || n.type === 'noteNode' || n.type === 'groupNode') {
+        return { ...n, data: { ...n.data, _dimmed: false, _highlighted: false } };
+      }
+      const inFocus = neighborIds.has(n.id);
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          _dimmed: !inFocus,
+          _highlighted: n.id === focusNodeId,
+        },
+      };
+    });
+    const dEdges = edges.map((e) => ({
+      ...e,
+      style: {
+        ...e.style,
+        opacity: connectedEdgeIds.has(e.id) ? 1 : 0.12,
+      },
+    }));
+    return { displayNodes: dNodes, displayEdges: dEdges };
+  }, [nodes, edges, focusNodeId]);
+
+  const searchMatches = useMemo(() => {
+    const q = canvasSearch.trim().toLowerCase();
+    if (!q) return [];
+    return nodes
+      .filter((n) => n.type === 'deviceNode' || n.type === 'wirelessNode' || n.type === 'vpnNode')
+      .filter((n) => {
+        const label = String(n.data?.label || '').toLowerCase();
+        const ip = String(n.data?.primary_ip || '').toLowerCase();
+        const roleStr = String(n.data?.role || '').toLowerCase();
+        return label.includes(q) || ip.includes(q) || roleStr.includes(q);
+      })
+      .slice(0, 8);
+  }, [nodes, canvasSearch]);
+
+  const jumpToNode = (node: Node) => {
+    setSearchOpen(false);
+    setCanvasSearch(String(node.data?.label || ''));
+    setFocusNodeId(node.id);
+    setSelectedNode(node);
+    setSelectedEdge(null);
+    fitView({ nodes: [{ id: node.id }], duration: 450, padding: 0.7 });
+  };
+
+  const handleConnect = useCallback(
+    (conn: Connection) => {
+      if (!canEdit || !conn.source || !conn.target || conn.source === conn.target) return;
+      const srcNode = nodes.find((n) => n.id === conn.source);
+      const dstNode = nodes.find((n) => n.id === conn.target);
+      if (srcNode?.data?.kind === 'device' && dstNode?.data?.kind === 'device') {
+        setConnectPair({
+          source: { id: Number(srcNode.data.device_id), label: String(srcNode.data.label) },
+          target: { id: Number(dstNode.data.device_id), label: String(dstNode.data.label) },
+        });
+      }
+    },
+    [canEdit, nodes]
+  );
+
+  const handleNodeDragStop = useCallback(
+    async (_: any, node: Node) => {
+      if (!canEdit) return;
+      if ((node.type === 'zoneNode' || node.type === 'noteNode') && node.data?.annotation_id) {
+        const width = typeof node.measured?.width === 'number' ? node.measured.width : undefined;
+        const height = typeof node.measured?.height === 'number' ? node.measured.height : undefined;
+        await api.put(`/topology/annotations/${node.data.annotation_id}`, {
+          x: node.position.x,
+          y: node.position.y,
+          ...(width ? { width } : {}),
+          ...(height ? { height } : {}),
+        }).catch(() => {});
+      }
+    },
+    [canEdit]
+  );
+
   const handleSaveLayout = async () => {
     if (!scopeKey) return;
     setSaving(true);
     try {
+      const deviceOrGroupNodes = nodes.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
       await api.put('/topology/layout', {
         mode,
         scope_key: scopeKey,
-        positions: nodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
+        positions: deviceOrGroupNodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
       });
     } finally {
       setSaving(false);
@@ -227,161 +417,403 @@ export const TopologyPage: React.FC = () => {
   };
 
   const handleResetLayout = async () => {
-    if (scopeKey) {
+    if (scopeKey && canEdit) {
       await api.del(`/topology/layout?mode=${mode}&scope_key=${encodeURIComponent(scopeKey)}`);
     }
     await loadTopology(true);
   };
 
+  const handleDirectionChange = async (dir: LayoutDirection) => {
+    setLayoutDir(dir);
+    await loadTopology(true, undefined, dir);
+  };
+
+  const handleLoadSavedView = async (viewId: string) => {
+    setActiveViewId(viewId);
+    if (!viewId) return;
+    const view = views.find((v) => String(v.id) === viewId);
+    if (!view) return;
+    setMode(view.view_mode);
+    setLayoutDir(view.layout_direction);
+    setSiteId(String(view.filters?.site_id || ''));
+    setVlanId(String(view.filters?.vlan_id || ''));
+    setRole(String(view.filters?.role || ''));
+    setIpStack((view.filters?.ip_stack as any) || 'all');
+    if (typeof view.filters?.show_wireless === 'boolean') setShowWireless(view.filters.show_wireless);
+    if (typeof view.filters?.show_vpns === 'boolean') setShowVpns(view.filters.show_vpns);
+    if (typeof view.filters?.show_zones === 'boolean') setShowZones(view.filters.show_zones);
+    setTimeout(() => {
+      loadTopology(false, view.positions, view.layout_direction).catch(() => {});
+    }, 50);
+  };
+
+  const handleSaveNamedView = async (name: string, description: string) => {
+    const posMap: Record<string, { x: number; y: number }> = {};
+    nodes.forEach((n) => {
+      posMap[n.id] = { x: n.position.x, y: n.position.y };
+    });
+    await api.post('/topology/views', {
+      name,
+      description: description || null,
+      view_mode: mode,
+      layout_direction: layoutDir,
+      filters: {
+        site_id: siteId,
+        vlan_id: vlanId,
+        role,
+        ip_stack: ipStack,
+        show_wireless: showWireless,
+        show_vpns: showVpns,
+        show_zones: showZones,
+      },
+      positions: posMap,
+      annotations: [],
+    });
+    await loadMeta();
+  };
+
+  const handleDeleteNamedView = async (id: number) => {
+    await api.del(`/topology/views/${id}`);
+    if (String(id) === activeViewId) setActiveViewId('');
+    await loadMeta();
+  };
+
   const handleExport = async (fmt: 'png' | 'svg') => {
     if (!wrapperRef.current) return;
-    const dataUrl = fmt === 'png'
-      ? await toPng(wrapperRef.current, { backgroundColor: '#0b0d12' })
-      : await toSvg(wrapperRef.current, { backgroundColor: '#0b0d12' });
+    const dataUrl =
+      fmt === 'png'
+        ? await toPng(wrapperRef.current, { backgroundColor: '#0b0d12' })
+        : await toSvg(wrapperRef.current, { backgroundColor: '#0b0d12' });
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `coreipam-topology-${mode}.${fmt}`;
+    a.download = `coreipam-canvas-${mode}.${fmt}`;
     a.click();
   };
 
+  const deviceCount = nodes.filter((n) => n.type === 'deviceNode').length;
+
   return (
-    <div className="space-y-3 h-[calc(100vh-110px)] flex flex-col">
+    <div className="space-y-2.5 h-[calc(100vh-104px)] flex flex-col">
+      {/* Primary Canvas Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* View Mode Switcher */}
           <div className="inline-flex rounded-lg border bg-[var(--surface)] p-0.5 text-xs">
-            <button
-              onClick={() => setMode('physical')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${mode === 'physical' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)]'}`}
+            {(
+              [
+                ['physical', 'Physical'],
+                ['logical', 'VLAN / VM'],
+                ['rack', 'Rack'],
+                ['site', 'Site'],
+              ] as [TopologyMode, string][]
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                onClick={() => { setMode(m); setFocusNodeId(null); }}
+                className={`px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                  mode === m ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Layout Direction */}
+          <div className="inline-flex rounded-lg border bg-[var(--surface)] p-0.5 text-xs">
+            {(
+              [
+                ['DOWN', 'Top-Down'],
+                ['RIGHT', 'Left-Right'],
+                ['COMPACT', 'Compact'],
+              ] as [LayoutDirection, string][]
+            ).map(([dir, label]) => (
+              <button
+                key={dir}
+                onClick={() => handleDirectionChange(dir)}
+                className={`px-2 py-1.5 rounded-md font-medium transition-colors ${
+                  layoutDir === dir ? 'bg-[var(--surface-2)] text-[var(--fg)]' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Saved Views Picker */}
+          <div className="inline-flex items-center gap-1">
+            <select
+              value={activeViewId}
+              onChange={(e) => handleLoadSavedView(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-xs max-w-[165px]"
+              title="Load a saved canvas view"
             >
-              Physical (L1/L2)
-            </button>
+              <option value="">Saved Views ({views.length})</option>
+              {views.map((v) => (
+                <option key={v.id} value={v.id}>{v.name}</option>
+              ))}
+            </select>
             <button
-              onClick={() => setMode('logical')}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${mode === 'logical' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)]'}`}
+              onClick={() => setSaveViewOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)] text-xs"
+              title="Save or manage named views"
             >
-              Logical (VLAN / VM)
+              <Bookmark className="w-3.5 h-3.5 text-indigo-400" />
             </button>
           </div>
-          <select value={siteId} onChange={(e) => setSiteId(e.target.value)} className="px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-xs">
-            <option value="">All sites</option>
-            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <select value={vlanId} onChange={(e) => setVlanId(e.target.value)} className="px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-xs">
-            <option value="">All VLANs</option>
-            {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id}</option>)}
-          </select>
-          <select value={role} onChange={(e) => setRole(e.target.value)} className="px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-xs">
-            <option value="">All roles</option>
-            {['router', 'switch', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation'].map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs">
-          <button onClick={handleSaveLayout} disabled={saving} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]">
-            <Save className="w-3.5 h-3.5" /> Save Layout
+        {/* Right Action Controls */}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {canEdit && (
+            <>
+              <button
+                onClick={() => setAddDeviceOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" /> Device
+              </button>
+              <button
+                onClick={() => setAddAnnKind('zone')}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                title="Add colored boundary zone"
+              >
+                <SquareDashed className="w-3.5 h-3.5 text-sky-400" /> Zone
+              </button>
+              <button
+                onClick={() => setAddAnnKind('note')}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                title="Add sticky note"
+              >
+                <StickyNote className="w-3.5 h-3.5 text-amber-400" /> Note
+              </button>
+              <button
+                onClick={handleSaveLayout}
+                disabled={saving}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+              >
+                <Save className="w-3.5 h-3.5" /> Save
+              </button>
+            </>
+          )}
+          <button
+            onClick={handleResetLayout}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+            title="Auto-layout nodes"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
           </button>
-          <button onClick={handleResetLayout} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]">
-            <RefreshCw className="w-3.5 h-3.5" /> Auto-Layout
-          </button>
-          <button onClick={() => handleExport('png')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]">
+          <button
+            onClick={() => handleExport('png')}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+          >
             <Download className="w-3.5 h-3.5" /> PNG
           </button>
-          <button onClick={() => handleExport('svg')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]">
+          <button
+            onClick={() => handleExport('svg')}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+          >
             <Download className="w-3.5 h-3.5" /> SVG
           </button>
         </div>
       </div>
 
-      <div ref={wrapperRef} className="flex-1 rounded-xl border bg-[var(--surface)] overflow-hidden min-h-[420px]">
+      {/* Secondary Search, Filters & Layer Toggles */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* In-canvas Search & Jump */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={canvasSearch}
+              onChange={(e) => { setCanvasSearch(e.target.value); setSearchOpen(true); }}
+              onFocus={() => setSearchOpen(true)}
+              placeholder="Jump to node / IP..."
+              className="pl-8 pr-6 py-1.5 w-48 rounded-lg border bg-[var(--surface)] text-xs outline-none focus:border-indigo-500"
+            />
+            {canvasSearch && (
+              <button
+                onClick={() => { setCanvasSearch(''); setSearchOpen(false); }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {searchOpen && searchMatches.length > 0 && (
+              <div className="absolute left-0 top-full mt-1 w-64 rounded-xl border bg-[var(--surface)] shadow-xl z-30 py-1 max-h-60 overflow-y-auto">
+                {searchMatches.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => jumpToNode(m)}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-2)] flex items-center justify-between gap-2"
+                  >
+                    <span className="font-medium truncate">{String(m.data?.label)}</span>
+                    <span className="text-[10px] font-mono text-[var(--fg-muted)] shrink-0">
+                      {String(m.data?.primary_ip || m.data?.role || m.data?.kind)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <select value={siteId} onChange={(e) => setSiteId(e.target.value)} className="px-2 py-1.5 rounded-lg border bg-[var(--surface)]">
+            <option value="">All sites</option>
+            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <select value={vlanId} onChange={(e) => setVlanId(e.target.value)} className="px-2 py-1.5 rounded-lg border bg-[var(--surface)]">
+            <option value="">All VLANs</option>
+            {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id}</option>)}
+          </select>
+          <select value={role} onChange={(e) => setRole(e.target.value)} className="px-2 py-1.5 rounded-lg border bg-[var(--surface)]">
+            <option value="">All roles</option>
+            {['router', 'switch', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation'].map((r) => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+          <select value={ipStack} onChange={(e) => setIpStack(e.target.value as any)} className="px-2 py-1.5 rounded-lg border bg-[var(--surface)]">
+            <option value="all">All IP stacks</option>
+            <option value="v4">IPv4</option>
+            <option value="v6">IPv6</option>
+            <option value="dual">Dual-Stack (v4+v6)</option>
+          </select>
+        </div>
+
+        {/* Layer Toggles & Focus indicator */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {focusNodeId && (
+            <button
+              onClick={() => setFocusNodeId(null)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"
+            >
+              <Crosshair className="w-3 h-3" /> Clear Focus <X className="w-3 h-3" />
+            </button>
+          )}
+          {[
+            ['Wi-Fi', showWireless, () => setShowWireless((v) => !v)],
+            ['VPN', showVpns, () => setShowVpns((v) => !v)],
+            ['Zones', showZones, () => setShowZones((v) => !v)],
+            ['Labels', showEdgeLabels, () => setShowEdgeLabels((v) => !v)],
+          ].map(([label, active, toggle]) => (
+            <button
+              key={String(label)}
+              onClick={toggle as () => void}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
+                active
+                  ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                  : 'bg-[var(--surface)] text-[var(--fg-muted)]'
+              }`}
+            >
+              <Eye className="w-3 h-3" /> {String(label)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Main Canvas */}
+      <div ref={wrapperRef} className="relative flex-1 rounded-xl border bg-[var(--surface)] overflow-hidden min-h-[420px]">
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={displayNodes}
+          edges={displayEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onNodeClick={(_, node) => setSelectedNode(node)}
-          nodeTypes={nodeTypes}
+          onConnect={handleConnect}
+          onNodeDragStop={handleNodeDragStop}
+          connectionMode={ConnectionMode.Loose}
+          onNodeClick={(_, node) => {
+            setSelectedNode(node);
+            setSelectedEdge(null);
+            setSearchOpen(false);
+          }}
+          onEdgeClick={(_, edge) => {
+            setSelectedEdge(edge);
+            setSelectedNode(null);
+            setSearchOpen(false);
+          }}
+          onPaneClick={() => {
+            setSearchOpen(false);
+            setFocusNodeId(null);
+          }}
+          nodeTypes={CANVAS_NODE_TYPES}
           fitView
         >
           <Background gap={20} size={1} color="var(--border)" />
           <Controls />
           <MiniMap nodeStrokeWidth={2} className="!bg-[var(--surface)] !border" />
         </ReactFlow>
+
+        {/* Bottom-left Legend & Stats HUD */}
+        <div className="pointer-events-none absolute bottom-3 left-14 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg border bg-[var(--surface)]/90 backdrop-blur text-[10px] text-[var(--fg-muted)]">
+          <span className="font-mono text-[var(--fg)]">{deviceCount} devices · {edges.length} links</span>
+          <span className="opacity-30">|</span>
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-cyan-400 inline-block" /> Fiber</span>
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-indigo-400 inline-block" /> Ethernet</span>
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-purple-400 inline-block" /> Wi-Fi</span>
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-amber-400 inline-block" /> VPN</span>
+          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-emerald-400 inline-block" /> Virtual</span>
+          {canEdit && (
+            <>
+              <span className="opacity-30">|</span>
+              <span>Drag handles to connect</span>
+            </>
+          )}
+        </div>
       </div>
 
-      <SlideDrawer
-        open={!!selectedNode}
-        onClose={() => setSelectedNode(null)}
-        title={String(selectedNode?.data?.label || '')}
-        subtitle={String(selectedNode?.data?.kind || selectedNode?.data?.role || '')}
-      >
-        {selectedNode && (
-          <div className="space-y-4 text-xs">
-            {selectedNode.data.kind === 'device' && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div><div className="text-[var(--fg-muted)]">Role</div><div className="mt-0.5"><Badge label={String(selectedNode.data.role)} tone="static" /></div></div>
-                  <div><div className="text-[var(--fg-muted)]">Primary IP</div><div className="font-mono mt-0.5">{String(selectedNode.data.primary_ip || '—')}</div></div>
-                  <div><div className="text-[var(--fg-muted)]">Site</div><div className="mt-0.5">{String(selectedNode.data.site_name || '—')}</div></div>
-                  <div><div className="text-[var(--fg-muted)]">Rack</div><div className="mt-0.5">{String(selectedNode.data.rack_label || '—')}</div></div>
-                </div>
-                {Boolean(selectedNode.data.management_url) && (
-                  <a
-                    href={String(selectedNode.data.management_url)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600"
-                  >
-                    Open Management URL <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-                {Array.isArray(selectedNode.data.ips) && selectedNode.data.ips.length > 0 && (
-                  <div className="border-t pt-3">
-                    <div className="text-[var(--fg-muted)] font-medium mb-2">Assigned IPs</div>
-                    <div className="space-y-1.5">
-                      {selectedNode.data.ips.map((ip: any) => (
-                        <div key={ip.id} className="flex items-center justify-between gap-2 font-mono bg-[var(--surface-2)] rounded px-2.5 py-1.5">
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate">{ip.ip_address}</span>
-                            {ip.access_url && (
-                              <a
-                                href={ip.access_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-indigo-400 hover:text-indigo-300 shrink-0"
-                                title={ip.access_url}
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                          </span>
-                          <span className="text-[10px] text-[var(--fg-muted)] shrink-0">{ip.interface_name || ip.status}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-            {selectedNode.data.kind === 'wireless' && (
-              <div className="space-y-2">
-                <div><span className="text-[var(--fg-muted)]">Security:</span> {String(selectedNode.data.security)}</div>
-                <div><span className="text-[var(--fg-muted)]">Bands:</span> {Array.isArray(selectedNode.data.bands) ? selectedNode.data.bands.join(', ') : ''}</div>
-                {Boolean(selectedNode.data.vlan_tag) && <div><span className="text-[var(--fg-muted)]">VLAN:</span> {String(selectedNode.data.vlan_tag)}</div>}
-              </div>
-            )}
-            {selectedNode.data.kind === 'vpn' && (
-              <div className="space-y-2">
-                <div><span className="text-[var(--fg-muted)]">Protocol:</span> {String(selectedNode.data.protocol)}</div>
-                <div><span className="text-[var(--fg-muted)]">Tunnel Subnet:</span> <span className="font-mono">{String(selectedNode.data.tunnel_subnet || '—')}</span></div>
-                <div><span className="text-[var(--fg-muted)]">Endpoint:</span> <span className="font-mono">{String(selectedNode.data.endpoint || '—')}</span></div>
-                <div><span className="text-[var(--fg-muted)]">Peers:</span> {String(selectedNode.data.peer_count || 0)}</div>
-              </div>
-            )}
-          </div>
-        )}
-      </SlideDrawer>
+      {/* Inspector Drawer for Nodes & Edges */}
+      <CanvasInspector
+        selectedNode={selectedNode}
+        selectedEdge={selectedEdge}
+        vlans={vlans}
+        canEdit={canEdit}
+        onClose={() => { setSelectedNode(null); setSelectedEdge(null); }}
+        onFocusNode={(nid) => setFocusNodeId((curr) => (curr === nid ? null : nid))}
+        onMutated={async () => { await loadTopology(false); }}
+      />
+
+      {/* Modals */}
+      <ConnectLinkModal
+        open={!!connectPair}
+        sourceDevice={connectPair?.source || null}
+        targetDevice={connectPair?.target || null}
+        vlans={vlans}
+        onClose={() => setConnectPair(null)}
+        onCreated={async () => { await loadTopology(false); }}
+      />
+
+      <QuickAddDeviceModal
+        open={addDeviceOpen}
+        sites={sites}
+        defaultSiteId={siteId}
+        onClose={() => setAddDeviceOpen(false)}
+        onCreated={async () => { await loadTopology(true); }}
+      />
+
+      {addAnnKind && (
+        <AddAnnotationModal
+          open={!!addAnnKind}
+          kind={addAnnKind}
+          mode={mode}
+          scopeKey={scopeKey}
+          onClose={() => setAddAnnKind(null)}
+          onCreated={async () => { await loadTopology(false); }}
+        />
+      )}
+
+      <SaveViewModal
+        open={saveViewOpen}
+        views={views}
+        canEdit={canEdit}
+        onSave={handleSaveNamedView}
+        onDelete={handleDeleteNamedView}
+        onClose={() => setSaveViewOpen(false)}
+      />
     </div>
   );
 };
+
+export const TopologyPage: React.FC = () => (
+  <ReactFlowProvider>
+    <TopologyCanvasInner />
+  </ReactFlowProvider>
+);
