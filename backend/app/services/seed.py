@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Device, IPAddress, Link, Rack, Site, Subnet, VLAN, VPN, WirelessSSID
 from app.services.audit import log_change
+from app.services.ipam import make_ip_sort_key
 
 
 def _ip_int(ip_str: str) -> int:
@@ -129,8 +130,13 @@ def seed_homelab_data(db: Session) -> dict[str, int]:
     ]
     created_ips: dict[str, IPAddress] = {}
     for sub, addr, status, host, mac, dev, iface, desc, access_url in ip_specs:
+        parsed_ip = ipaddress.ip_address(addr)
         ip_obj = IPAddress(
-            ip_address=addr, ip_int=_ip_int(addr), subnet_id=sub.id,
+            ip_address=addr,
+            ip_int=_ip_int(addr) if parsed_ip.version == 4 else 0,
+            ip_version=parsed_ip.version,
+            ip_sort_key=make_ip_sort_key(parsed_ip),
+            subnet_id=sub.id,
             status=status, hostname=host, mac_address=mac,
             device_id=dev.id if dev else None, interface_name=iface, access_url=access_url, description=desc,
         )

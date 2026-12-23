@@ -18,6 +18,7 @@ def _to_read(db: Session, site: Site) -> SiteRead:
         name=site.name,
         location=site.location,
         description=site.description,
+        custom_fields=site.custom_fields or {},
         created_at=site.created_at,
         updated_at=site.updated_at,
         rack_count=db.query(Rack).filter(Rack.site_id == site.id).count(),

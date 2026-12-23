@@ -28,6 +28,7 @@ def _to_read(lk: Link) -> LinkRead:
         tagged_vlan_ids=[v.id for v in lk.tagged_vlans],
         tagged_vlan_tags=[v.vlan_id for v in lk.tagged_vlans],
         notes=lk.notes,
+        custom_fields=lk.custom_fields or {},
     )
 
 

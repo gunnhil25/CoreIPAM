@@ -33,6 +33,7 @@ def _load_subnet(db: Session, subnet_id: int) -> Subnet:
 def list_subnets(
     site_id: int | None = Query(default=None),
     vlan_id: int | None = Query(default=None),
+    ip_version: int | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[SubnetRead]:
     q = db.query(Subnet).options(joinedload(Subnet.site), joinedload(Subnet.vlan), joinedload(Subnet.ip_addresses))
@@ -40,7 +41,9 @@ def list_subnets(
         q = q.filter(Subnet.site_id == site_id)
     if vlan_id is not None:
         q = q.filter(Subnet.vlan_id == vlan_id)
-    return [compute_subnet_read(s) for s in q.order_by(Subnet.cidr).all()]
+    if ip_version in (4, 6):
+        q = q.filter(Subnet.ip_version == ip_version)
+    return [compute_subnet_read(s) for s in q.order_by(Subnet.ip_version, Subnet.cidr).all()]
 
 
 @router.get("/{subnet_id}", response_model=SubnetRead, dependencies=[Depends(get_current_user)])
@@ -59,7 +62,7 @@ def create_subnet(payload: SubnetCreate, db: Session = Depends(get_db)) -> Subne
         raise HTTPException(status_code=404, detail="Site not found.")
     if payload.vlan_id is not None and not db.get(VLAN, payload.vlan_id):
         raise HTTPException(status_code=404, detail="VLAN not found.")
-    canonical_cidr = validate_subnet_cidr(
+    canonical_cidr, ip_version = validate_subnet_cidr(
         db,
         site_id=payload.site_id,
         cidr=payload.cidr,
@@ -69,6 +72,7 @@ def create_subnet(payload: SubnetCreate, db: Session = Depends(get_db)) -> Subne
     )
     data = payload.model_dump()
     data["cidr"] = canonical_cidr
+    data["ip_version"] = ip_version
     s = Subnet(**data)
     db.add(s)
     db.flush()
@@ -88,7 +92,7 @@ def update_subnet(subnet_id: int, payload: SubnetUpdate, db: Session = Depends(g
     new_gw = data.get("gateway_ip", s.gateway_ip)
     new_ds = data.get("dhcp_start", s.dhcp_start)
     new_de = data.get("dhcp_end", s.dhcp_end)
-    canonical_cidr = validate_subnet_cidr(
+    canonical_cidr, ip_version = validate_subnet_cidr(
         db,
         site_id=new_site_id,
         cidr=new_cidr,
@@ -98,6 +102,7 @@ def update_subnet(subnet_id: int, payload: SubnetUpdate, db: Session = Depends(g
         exclude_id=subnet_id,
     )
     data["cidr"] = canonical_cidr
+    data["ip_version"] = ip_version
     for k, v in data.items():
         setattr(s, k, v)
     log_change(db, "update", "subnet", s.id, f"Updated subnet {s.cidr}")

@@ -47,6 +47,7 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
@@ -66,6 +67,7 @@ class Rack(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True)
     total_u_height: Mapped[int] = mapped_column(Integer, default=42, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="racks")
     devices: Mapped[list[Device]] = relationship("Device", back_populates="rack")
@@ -81,6 +83,7 @@ class VLAN(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True)
     color: Mapped[str] = mapped_column(String(32), default="#3b82f6", nullable=False)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="vlans")
     subnets: Mapped[list[Subnet]] = relationship("Subnet", back_populates="vlan")
@@ -91,6 +94,7 @@ class Subnet(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     cidr: Mapped[str] = mapped_column(String(64), nullable=False)
+    ip_version: Mapped[int] = mapped_column(Integer, default=4, nullable=False, index=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True)
     vlan_id: Mapped[int | None] = mapped_column(ForeignKey("vlans.id", ondelete="SET NULL"), nullable=True, index=True)
     gateway_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -98,6 +102,7 @@ class Subnet(Base):
     dhcp_end: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="subnets")
     vlan: Mapped[VLAN | None] = relationship("VLAN", back_populates="subnets")
@@ -105,7 +110,7 @@ class Subnet(Base):
         "IPAddress",
         back_populates="subnet",
         cascade="all, delete-orphan",
-        order_by="IPAddress.ip_int",
+        order_by="IPAddress.ip_sort_key",
     )
 
 
@@ -129,6 +134,7 @@ class Device(Base):
     management_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     parent_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="devices")
     rack: Mapped[Rack | None] = relationship("Rack", back_populates="devices")
@@ -151,7 +157,9 @@ class IPAddress(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    ip_int: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    ip_int: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False, index=True)
+    ip_version: Mapped[int] = mapped_column(Integer, default=4, nullable=False, index=True)
+    ip_sort_key: Mapped[str] = mapped_column(String(34), default="", nullable=False, index=True)
     subnet_id: Mapped[int] = mapped_column(ForeignKey("subnets.id", ondelete="CASCADE"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), default="static", nullable=False)
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
@@ -160,6 +168,7 @@ class IPAddress(Base):
     interface_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     access_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     subnet: Mapped[Subnet] = relationship("Subnet", back_populates="ip_addresses")
     device: Mapped[Device | None] = relationship("Device", back_populates="ip_addresses", foreign_keys=[device_id])
@@ -177,6 +186,7 @@ class Link(Base):
     speed: Mapped[str | None] = mapped_column(String(32), nullable=True)
     untagged_vlan_id: Mapped[int | None] = mapped_column(ForeignKey("vlans.id", ondelete="SET NULL"), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     source_device: Mapped[Device] = relationship("Device", foreign_keys=[source_device_id])
     target_device: Mapped[Device] = relationship("Device", foreign_keys=[target_device_id])
@@ -195,6 +205,7 @@ class WirelessSSID(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="wireless_ssids")
     vlan: Mapped[VLAN | None] = relationship("VLAN")
@@ -213,6 +224,7 @@ class VPN(Base):
     gateway_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     peers: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 
     gateway_device: Mapped[Device | None] = relationship("Device")
 
@@ -227,6 +239,37 @@ class TopologyLayout(Base):
     node_id: Mapped[str] = mapped_column(String(128), nullable=False)
     x: Mapped[float] = mapped_column(Float, nullable=False)
     y: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class TopologyAnnotation(Base):
+    __tablename__ = "topology_annotations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    view_mode: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    scope_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="zone", nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str] = mapped_column(String(32), default="#6366f1", nullable=False)
+    x: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    y: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    width: Mapped[float] = mapped_column(Float, default=280.0, nullable=False)
+    height: Mapped[float] = mapped_column(Float, default=180.0, nullable=False)
+
+
+class TopologyView(Base):
+    __tablename__ = "topology_views"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    view_mode: Mapped[str] = mapped_column(String(32), default="physical", nullable=False)
+    layout_direction: Mapped[str] = mapped_column(String(16), default="DOWN", nullable=False)
+    filters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    positions: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    annotations: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
 class AuditLog(Base):

@@ -20,6 +20,7 @@ def _to_read(v: VLAN) -> VLANRead:
         description=v.description,
         site_id=v.site_id,
         color=v.color,
+        custom_fields=v.custom_fields or {},
         site_name=v.site.name if v.site else None,
         subnet_count=len(v.subnets),
     )

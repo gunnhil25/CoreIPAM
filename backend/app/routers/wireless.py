@@ -27,6 +27,7 @@ def _to_read(w: WirelessSSID) -> WirelessRead:
         ap_device_names=[ap.name for ap in w.broadcasting_aps],
         hidden=w.hidden,
         notes=w.notes,
+        custom_fields=w.custom_fields or {},
     )
 
 

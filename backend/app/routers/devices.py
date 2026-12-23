@@ -31,6 +31,7 @@ def _to_read(db: Session, d: Device) -> DeviceRead:
         management_url=d.management_url,
         parent_device_id=d.parent_device_id,
         notes=d.notes,
+        custom_fields=d.custom_fields or {},
         site_name=d.site.name if d.site else None,
         rack_name=d.rack.name if d.rack else None,
         primary_ip_address=d.primary_ip.ip_address if d.primary_ip else None,

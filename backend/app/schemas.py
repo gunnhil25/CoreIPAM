@@ -8,21 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SubnetStatus = Literal["active", "reserved", "planned"]
 IPStatus = Literal["static", "dhcp", "reserved", "deprecated"]
-DeviceRole = Literal[
-    "router",
-    "switch",
-    "ap",
-    "server",
-    "vm",
-    "lxc",
-    "nas",
-    "iot",
-    "workstation",
-    "other",
-]
-LinkType = Literal["ethernet", "fiber", "wireless", "vpn", "virtual"]
-WirelessSecurity = Literal["WPA3", "WPA2/WPA3", "Open", "Captive Portal"]
-VPNProtocol = Literal["WireGuard", "Tailscale", "OpenVPN", "IPsec"]
+DeviceRole = str
+LinkType = str
+WirelessSecurity = str
+VPNProtocol = str
+CustomFields = dict[str, str]
 
 
 # --- Sites ---
@@ -30,6 +20,7 @@ class SiteBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     location: str | None = None
     description: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class SiteCreate(SiteBase):
@@ -40,6 +31,7 @@ class SiteUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     location: str | None = None
     description: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class SiteRead(SiteBase):
@@ -59,6 +51,7 @@ class RackBase(BaseModel):
     site_id: int
     total_u_height: int = Field(default=42, ge=1, le=100)
     description: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class RackCreate(RackBase):
@@ -70,6 +63,7 @@ class RackUpdate(BaseModel):
     site_id: int | None = None
     total_u_height: int | None = Field(default=None, ge=1, le=100)
     description: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class RackRead(RackBase):
@@ -87,6 +81,7 @@ class VLANBase(BaseModel):
     description: str | None = None
     site_id: int
     color: str = Field(default="#3b82f6", max_length=32)
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class VLANCreate(VLANBase):
@@ -99,6 +94,7 @@ class VLANUpdate(BaseModel):
     description: str | None = None
     site_id: int | None = None
     color: str | None = Field(default=None, max_length=32)
+    custom_fields: CustomFields | None = None
 
 
 class VLANRead(VLANBase):
@@ -110,7 +106,7 @@ class VLANRead(VLANBase):
 
 # --- Subnets ---
 class SubnetBase(BaseModel):
-    cidr: str = Field(..., min_length=7, max_length=64)
+    cidr: str = Field(..., min_length=3, max_length=64)
     site_id: int
     vlan_id: int | None = None
     gateway_ip: str | None = None
@@ -118,6 +114,7 @@ class SubnetBase(BaseModel):
     dhcp_end: str | None = None
     status: SubnetStatus = "active"
     description: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class SubnetCreate(SubnetBase):
@@ -125,7 +122,7 @@ class SubnetCreate(SubnetBase):
 
 
 class SubnetUpdate(BaseModel):
-    cidr: str | None = Field(default=None, min_length=7, max_length=64)
+    cidr: str | None = Field(default=None, min_length=3, max_length=64)
     site_id: int | None = None
     vlan_id: int | None = None
     gateway_ip: str | None = None
@@ -133,16 +130,20 @@ class SubnetUpdate(BaseModel):
     dhcp_end: str | None = None
     status: SubnetStatus | None = None
     description: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class SubnetRead(SubnetBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    ip_version: Literal[4, 6] = 4
     site_name: str | None = None
     vlan_name: str | None = None
     vlan_tag: int | None = None
     vlan_color: str | None = None
     total_usable: int = 0
+    total_usable_display: str = "0"
+    supports_grid: bool = True
     allocated_count: int = 0
     utilization_pct: float = 0.0
     next_available_ip: str | None = None
@@ -166,15 +167,17 @@ class SubnetGridSlot(BaseModel):
 
 class SubnetGridResponse(BaseModel):
     subnet: SubnetRead
+    supports_grid: bool = True
     page: int
     total_pages: int
     page_cidr: str
     slots: list[SubnetGridSlot]
+    allocated_ips: list[SubnetGridSlot] = Field(default_factory=list)
 
 
 # --- IP Addresses ---
 class IPAddressBase(BaseModel):
-    ip_address: str = Field(..., min_length=7, max_length=64)
+    ip_address: str = Field(..., min_length=2, max_length=64)
     subnet_id: int
     status: IPStatus = "static"
     hostname: str | None = None
@@ -183,6 +186,7 @@ class IPAddressBase(BaseModel):
     interface_name: str | None = None
     access_url: str | None = None
     description: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class IPAddressCreate(IPAddressBase):
@@ -199,12 +203,14 @@ class IPAddressUpdate(BaseModel):
     interface_name: str | None = None
     access_url: str | None = None
     description: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class IPAddressRead(IPAddressBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
     ip_int: int
+    ip_version: Literal[4, 6] = 4
     subnet_cidr: str | None = None
     site_name: str | None = None
     device_name: str | None = None
@@ -213,7 +219,7 @@ class IPAddressRead(IPAddressBase):
 # --- Devices ---
 class DeviceBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
-    role: DeviceRole = "server"
+    role: DeviceRole = Field(default="server", min_length=1, max_length=64)
     manufacturer: str | None = None
     model: str | None = None
     serial_number: str | None = None
@@ -225,6 +231,7 @@ class DeviceBase(BaseModel):
     management_url: str | None = None
     parent_device_id: int | None = None
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class DeviceCreate(DeviceBase):
@@ -233,7 +240,7 @@ class DeviceCreate(DeviceBase):
 
 class DeviceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    role: DeviceRole | None = None
+    role: DeviceRole | None = Field(default=None, min_length=1, max_length=64)
     manufacturer: str | None = None
     model: str | None = None
     serial_number: str | None = None
@@ -245,6 +252,7 @@ class DeviceUpdate(BaseModel):
     management_url: str | None = None
     parent_device_id: int | None = None
     notes: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class DeviceRead(DeviceBase):
@@ -264,11 +272,12 @@ class LinkBase(BaseModel):
     source_interface: str = ""
     target_device_id: int
     target_interface: str = ""
-    link_type: LinkType = "ethernet"
+    link_type: LinkType = Field(default="ethernet", min_length=1, max_length=64)
     speed: str | None = None
     untagged_vlan_id: int | None = None
     tagged_vlan_ids: list[int] = Field(default_factory=list)
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class LinkCreate(LinkBase):
@@ -280,11 +289,12 @@ class LinkUpdate(BaseModel):
     source_interface: str | None = None
     target_device_id: int | None = None
     target_interface: str | None = None
-    link_type: LinkType | None = None
+    link_type: LinkType | None = Field(default=None, min_length=1, max_length=64)
     speed: str | None = None
     untagged_vlan_id: int | None = None
     tagged_vlan_ids: list[int] | None = None
     notes: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class LinkRead(BaseModel):
@@ -302,18 +312,20 @@ class LinkRead(BaseModel):
     tagged_vlan_ids: list[int] = Field(default_factory=list)
     tagged_vlan_tags: list[int] = Field(default_factory=list)
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 # --- Wireless SSIDs ---
 class WirelessBase(BaseModel):
     ssid: str = Field(..., min_length=1, max_length=120)
-    security: WirelessSecurity = "WPA2/WPA3"
+    security: WirelessSecurity = Field(default="WPA2/WPA3", min_length=1, max_length=64)
     bands: list[str] = Field(default_factory=lambda: ["2.4GHz", "5GHz"])
     vlan_id: int | None = None
     site_id: int
     ap_device_ids: list[int] = Field(default_factory=list)
     hidden: bool = False
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class WirelessCreate(WirelessBase):
@@ -322,13 +334,14 @@ class WirelessCreate(WirelessBase):
 
 class WirelessUpdate(BaseModel):
     ssid: str | None = Field(default=None, min_length=1, max_length=120)
-    security: WirelessSecurity | None = None
+    security: WirelessSecurity | None = Field(default=None, min_length=1, max_length=64)
     bands: list[str] | None = None
     vlan_id: int | None = None
     site_id: int | None = None
     ap_device_ids: list[int] | None = None
     hidden: bool | None = None
     notes: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class WirelessRead(BaseModel):
@@ -345,6 +358,7 @@ class WirelessRead(BaseModel):
     ap_device_names: list[str] = Field(default_factory=list)
     hidden: bool
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 # --- VPNs ---
@@ -358,13 +372,14 @@ class VPNPeer(BaseModel):
 
 class VPNBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
-    protocol: VPNProtocol = "WireGuard"
+    protocol: VPNProtocol = Field(default="WireGuard", min_length=1, max_length=64)
     tunnel_subnet: str | None = None
     endpoint: str | None = None
     listen_port: int | None = Field(default=None, ge=1, le=65535)
     gateway_device_id: int | None = None
     peers: list[VPNPeer] = Field(default_factory=list)
     notes: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
 
 
 class VPNCreate(VPNBase):
@@ -373,13 +388,14 @@ class VPNCreate(VPNBase):
 
 class VPNUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    protocol: VPNProtocol | None = None
+    protocol: VPNProtocol | None = Field(default=None, min_length=1, max_length=64)
     tunnel_subnet: str | None = None
     endpoint: str | None = None
     listen_port: int | None = Field(default=None, ge=1, le=65535)
     gateway_device_id: int | None = None
     peers: list[VPNPeer] | None = None
     notes: str | None = None
+    custom_fields: CustomFields | None = None
 
 
 class VPNRead(VPNBase):
@@ -427,6 +443,11 @@ class SearchResponse(BaseModel):
 
 
 # --- Topology ---
+TopologyMode = Literal["physical", "logical", "rack", "site"]
+LayoutDirection = Literal["DOWN", "RIGHT", "COMPACT"]
+AnnotationKind = Literal["zone", "note"]
+
+
 class LayoutNodePosition(BaseModel):
     node_id: str
     x: float
@@ -434,17 +455,81 @@ class LayoutNodePosition(BaseModel):
 
 
 class TopologyLayoutSave(BaseModel):
-    mode: Literal["physical", "logical"]
+    mode: TopologyMode
     scope_key: str
     positions: list[LayoutNodePosition]
 
 
+class TopologyAnnotationBase(BaseModel):
+    view_mode: TopologyMode = "physical"
+    scope_key: str = "site=all:vlan=all:role=all"
+    kind: AnnotationKind = "zone"
+    label: str = Field(..., min_length=1, max_length=120)
+    text: str | None = None
+    color: str = Field(default="#6366f1", max_length=32)
+    x: float = 0.0
+    y: float = 0.0
+    width: float = Field(default=280.0, ge=80.0, le=3000.0)
+    height: float = Field(default=180.0, ge=60.0, le=3000.0)
+
+
+class TopologyAnnotationCreate(TopologyAnnotationBase):
+    pass
+
+
+class TopologyAnnotationUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    text: str | None = None
+    color: str | None = Field(default=None, max_length=32)
+    x: float | None = None
+    y: float | None = None
+    width: float | None = Field(default=None, ge=80.0, le=3000.0)
+    height: float | None = Field(default=None, ge=60.0, le=3000.0)
+
+
+class TopologyAnnotationRead(TopologyAnnotationBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
+class TopologyViewBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str | None = None
+    view_mode: TopologyMode = "physical"
+    layout_direction: LayoutDirection = "DOWN"
+    filters: dict[str, Any] = Field(default_factory=dict)
+    positions: dict[str, dict[str, float]] = Field(default_factory=dict)
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TopologyViewCreate(TopologyViewBase):
+    pass
+
+
+class TopologyViewUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = None
+    view_mode: TopologyMode | None = None
+    layout_direction: LayoutDirection | None = None
+    filters: dict[str, Any] | None = None
+    positions: dict[str, dict[str, float]] | None = None
+    annotations: list[dict[str, Any]] | None = None
+
+
+class TopologyViewRead(TopologyViewBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+
 class TopologyResponse(BaseModel):
-    mode: Literal["physical", "logical"]
+    mode: TopologyMode
     scope_key: str
     has_saved_layout: bool
     nodes: list[dict[str, Any]]
     edges: list[dict[str, Any]]
+    annotations: list[TopologyAnnotationRead] = Field(default_factory=list)
 
 
 # --- Backup ---

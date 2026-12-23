@@ -13,13 +13,19 @@ router = APIRouter(prefix="/racks", tags=["racks"])
 
 
 def _to_read(rack: Rack) -> RackRead:
-    used_u = sum(d.rack_u_height for d in rack.devices if d.rack_u_position is not None)
+    occupied_slots: set[int] = set()
+    for d in rack.devices:
+        if d.rack_u_position is not None:
+            for u in range(d.rack_u_position, d.rack_u_position + (d.rack_u_height or 1)):
+                occupied_slots.add(u)
+    used_u = len(occupied_slots)
     return RackRead(
         id=rack.id,
         name=rack.name,
         site_id=rack.site_id,
         total_u_height=rack.total_u_height,
         description=rack.description,
+        custom_fields=rack.custom_fields or {},
         site_name=rack.site.name if rack.site else None,
         used_u=used_u,
         device_count=len(rack.devices),
@@ -92,6 +98,7 @@ def get_rack_elevation(rack_id: int, db: Session = Depends(get_db)) -> dict:
             management_url=d.management_url,
             parent_device_id=d.parent_device_id,
             notes=d.notes,
+            custom_fields=d.custom_fields or {},
             site_name=rack.site.name if rack.site else None,
             rack_name=rack.name,
             primary_ip_address=d.primary_ip.ip_address if d.primary_ip else None,

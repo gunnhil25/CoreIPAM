@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
 import re
 from datetime import datetime, timezone
@@ -19,7 +20,9 @@ from app.models import (
     Rack,
     Site,
     Subnet,
+    TopologyAnnotation,
     TopologyLayout,
+    TopologyView,
     VLAN,
     VPN,
     WirelessSSID,
@@ -27,7 +30,7 @@ from app.models import (
     wireless_ssid_aps,
 )
 from app.services.audit import log_change
-from app.services.ipam import compute_subnet_read
+from app.services.ipam import compute_subnet_read, make_ip_sort_key
 
 SAFE_FILENAME_RE = re.compile(r"^[a-zA-Z0-9._-]+\.json$")
 
@@ -50,7 +53,7 @@ def _safe_snapshot_path(filename: str) -> Path:
 
 def export_backup(db: Session) -> dict[str, Any]:
     sites = [
-        {"id": s.id, "name": s.name, "location": s.location, "description": s.description}
+        {"id": s.id, "name": s.name, "location": s.location, "description": s.description, "custom_fields": s.custom_fields or {}}
         for s in db.query(Site).order_by(Site.id).all()
     ]
     racks = [
@@ -60,6 +63,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "site_id": r.site_id,
             "total_u_height": r.total_u_height,
             "description": r.description,
+            "custom_fields": r.custom_fields or {},
         }
         for r in db.query(Rack).order_by(Rack.id).all()
     ]
@@ -71,6 +75,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "description": v.description,
             "site_id": v.site_id,
             "color": v.color,
+            "custom_fields": v.custom_fields or {},
         }
         for v in db.query(VLAN).order_by(VLAN.id).all()
     ]
@@ -78,6 +83,7 @@ def export_backup(db: Session) -> dict[str, Any]:
         {
             "id": s.id,
             "cidr": s.cidr,
+            "ip_version": s.ip_version,
             "site_id": s.site_id,
             "vlan_id": s.vlan_id,
             "gateway_ip": s.gateway_ip,
@@ -85,6 +91,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "dhcp_end": s.dhcp_end,
             "status": s.status,
             "description": s.description,
+            "custom_fields": s.custom_fields or {},
         }
         for s in db.query(Subnet).order_by(Subnet.id).all()
     ]
@@ -104,6 +111,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "management_url": d.management_url,
             "parent_device_id": d.parent_device_id,
             "notes": d.notes,
+            "custom_fields": d.custom_fields or {},
         }
         for d in db.query(Device).order_by(Device.id).all()
     ]
@@ -112,6 +120,8 @@ def export_backup(db: Session) -> dict[str, Any]:
             "id": i.id,
             "ip_address": i.ip_address,
             "ip_int": i.ip_int,
+            "ip_version": i.ip_version,
+            "ip_sort_key": i.ip_sort_key,
             "subnet_id": i.subnet_id,
             "status": i.status,
             "hostname": i.hostname,
@@ -120,6 +130,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "interface_name": i.interface_name,
             "access_url": i.access_url,
             "description": i.description,
+            "custom_fields": i.custom_fields or {},
         }
         for i in db.query(IPAddress).order_by(IPAddress.id).all()
     ]
@@ -135,6 +146,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "untagged_vlan_id": lk.untagged_vlan_id,
             "tagged_vlan_ids": [v.id for v in lk.tagged_vlans],
             "notes": lk.notes,
+            "custom_fields": lk.custom_fields or {},
         }
         for lk in db.query(Link).order_by(Link.id).all()
     ]
@@ -149,6 +161,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "ap_device_ids": [ap.id for ap in w.broadcasting_aps],
             "hidden": w.hidden,
             "notes": w.notes,
+            "custom_fields": w.custom_fields or {},
         }
         for w in db.query(WirelessSSID).order_by(WirelessSSID.id).all()
     ]
@@ -163,6 +176,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "gateway_device_id": v.gateway_device_id,
             "peers": v.peers,
             "notes": v.notes,
+            "custom_fields": v.custom_fields or {},
         }
         for v in db.query(VPN).order_by(VPN.id).all()
     ]
@@ -175,6 +189,35 @@ def export_backup(db: Session) -> dict[str, Any]:
             "y": tl.y,
         }
         for tl in db.query(TopologyLayout).all()
+    ]
+    annotations = [
+        {
+            "id": a.id,
+            "view_mode": a.view_mode,
+            "scope_key": a.scope_key,
+            "kind": a.kind,
+            "label": a.label,
+            "text": a.text,
+            "color": a.color,
+            "x": a.x,
+            "y": a.y,
+            "width": a.width,
+            "height": a.height,
+        }
+        for a in db.query(TopologyAnnotation).order_by(TopologyAnnotation.id).all()
+    ]
+    views = [
+        {
+            "id": tv.id,
+            "name": tv.name,
+            "description": tv.description,
+            "view_mode": tv.view_mode,
+            "layout_direction": tv.layout_direction,
+            "filters": tv.filters,
+            "positions": tv.positions,
+            "annotations": tv.annotations,
+        }
+        for tv in db.query(TopologyView).order_by(TopologyView.id).all()
     ]
 
     return {
@@ -191,6 +234,8 @@ def export_backup(db: Session) -> dict[str, Any]:
             "wireless_ssids": wireless,
             "vpns": vpns,
             "topology_layouts": layouts,
+            "topology_annotations": annotations,
+            "topology_views": views,
         },
     }
 
@@ -199,6 +244,8 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
     # Wipe in reverse FK order
     db.execute(link_tagged_vlans.delete())
     db.execute(wireless_ssid_aps.delete())
+    db.query(TopologyView).delete()
+    db.query(TopologyAnnotation).delete()
     db.query(TopologyLayout).delete()
     db.query(VPN).delete()
     db.query(WirelessSSID).delete()
@@ -214,7 +261,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
     db.flush()
 
     for s in data.get("sites", []):
-        db.add(Site(id=s["id"], name=s["name"], location=s.get("location"), description=s.get("description")))
+        db.add(Site(id=s["id"], name=s["name"], location=s.get("location"), description=s.get("description"), custom_fields=s.get("custom_fields", {})))
     db.flush()
 
     for r in data.get("racks", []):
@@ -224,6 +271,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             site_id=r["site_id"],
             total_u_height=r.get("total_u_height", 42),
             description=r.get("description"),
+            custom_fields=r.get("custom_fields", {}),
         ))
     db.flush()
 
@@ -235,13 +283,16 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             description=v.get("description"),
             site_id=v["site_id"],
             color=v.get("color", "#3b82f6"),
+            custom_fields=v.get("custom_fields", {}),
         ))
     db.flush()
 
     for sub in data.get("subnets", []):
+        sub_net = ipaddress.ip_network(sub["cidr"], strict=False)
         db.add(Subnet(
             id=sub["id"],
             cidr=sub["cidr"],
+            ip_version=sub.get("ip_version", sub_net.version),
             site_id=sub["site_id"],
             vlan_id=sub.get("vlan_id"),
             gateway_ip=sub.get("gateway_ip"),
@@ -249,6 +300,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             dhcp_end=sub.get("dhcp_end"),
             status=sub.get("status", "active"),
             description=sub.get("description"),
+            custom_fields=sub.get("custom_fields", {}),
         ))
     db.flush()
 
@@ -275,6 +327,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             management_url=d.get("management_url"),
             parent_device_id=None,
             notes=d.get("notes"),
+            custom_fields=d.get("custom_fields", {}),
         ))
     db.flush()
 
@@ -285,10 +338,13 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
     db.flush()
 
     for ip in data.get("ip_addresses", []):
+        parsed_ip = ipaddress.ip_address(ip["ip_address"])
         db.add(IPAddress(
             id=ip["id"],
             ip_address=ip["ip_address"],
-            ip_int=ip["ip_int"],
+            ip_int=ip.get("ip_int", int(parsed_ip) if parsed_ip.version == 4 else 0),
+            ip_version=ip.get("ip_version", parsed_ip.version),
+            ip_sort_key=ip.get("ip_sort_key") or make_ip_sort_key(parsed_ip),
             subnet_id=ip["subnet_id"],
             status=ip.get("status", "static"),
             hostname=ip.get("hostname"),
@@ -297,6 +353,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             interface_name=ip.get("interface_name"),
             access_url=ip.get("access_url"),
             description=ip.get("description"),
+            custom_fields=ip.get("custom_fields", {}),
         ))
     db.flush()
 
@@ -318,6 +375,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             speed=lk.get("speed"),
             untagged_vlan_id=lk.get("untagged_vlan_id"),
             notes=lk.get("notes"),
+            custom_fields=lk.get("custom_fields", {}),
         )
         if lk.get("tagged_vlan_ids"):
             link_obj.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(lk["tagged_vlan_ids"])).all()
@@ -334,6 +392,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             site_id=w["site_id"],
             hidden=w.get("hidden", False),
             notes=w.get("notes"),
+            custom_fields=w.get("custom_fields", {}),
         )
         if w.get("ap_device_ids"):
             w_obj.broadcasting_aps = db.query(Device).filter(Device.id.in_(w["ap_device_ids"])).all()
@@ -351,6 +410,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             gateway_device_id=v.get("gateway_device_id"),
             peers=v.get("peers", []),
             notes=v.get("notes"),
+            custom_fields=v.get("custom_fields", {}),
         ))
 
     for tl in data.get("topology_layouts", []):
@@ -360,6 +420,33 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             node_id=tl["node_id"],
             x=tl["x"],
             y=tl["y"],
+        ))
+
+    for a in data.get("topology_annotations", []):
+        db.add(TopologyAnnotation(
+            id=a["id"],
+            view_mode=a["view_mode"],
+            scope_key=a["scope_key"],
+            kind=a.get("kind", "zone"),
+            label=a["label"],
+            text=a.get("text"),
+            color=a.get("color", "#6366f1"),
+            x=a.get("x", 0.0),
+            y=a.get("y", 0.0),
+            width=a.get("width", 280.0),
+            height=a.get("height", 180.0),
+        ))
+
+    for tv in data.get("topology_views", []):
+        db.add(TopologyView(
+            id=tv["id"],
+            name=tv["name"],
+            description=tv.get("description"),
+            view_mode=tv.get("view_mode", "physical"),
+            layout_direction=tv.get("layout_direction", "DOWN"),
+            filters=tv.get("filters", {}),
+            positions=tv.get("positions", {}),
+            annotations=tv.get("annotations", []),
         ))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
@@ -374,16 +461,17 @@ def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tup
     date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     if entity == "ips":
-        writer.writerow(["IP Address", "Subnet", "Status", "Hostname", "MAC Address", "Device", "Interface", "Access URL", "Description"])
+        writer.writerow(["IP Address", "Version", "Subnet", "Status", "Hostname", "MAC Address", "Device", "Interface", "Access URL", "Description"])
         rows = (
             db.query(IPAddress)
             .options(joinedload(IPAddress.subnet), joinedload(IPAddress.device))
-            .order_by(IPAddress.ip_int)
+            .order_by(IPAddress.ip_sort_key, IPAddress.id)
             .all()
         )
         for ip in rows:
             writer.writerow([
                 ip.ip_address,
+                f"IPv{ip.ip_version}",
                 ip.subnet.cidr if ip.subnet else "",
                 ip.status,
                 ip.hostname or "",

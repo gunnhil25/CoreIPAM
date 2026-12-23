@@ -23,6 +23,7 @@ def _to_read(v: VPN) -> VPNRead:
         gateway_device_id=v.gateway_device_id,
         peers=v.peers or [],
         notes=v.notes,
+        custom_fields=v.custom_fields or {},
         gateway_device_name=v.gateway_device.name if v.gateway_device else None,
     )
 
