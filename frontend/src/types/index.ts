@@ -113,6 +113,11 @@ export interface IPAddress {
   device_name?: string | null;
 }
 
+export interface DeviceRoleOption {
+  id: number;
+  name: string;
+}
+
 export interface Device {
   id: number;
   name: string;

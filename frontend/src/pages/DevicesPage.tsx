@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, ExternalLink, Layers, List, Pencil, Plus, Server, Trash2 } from 'lucide-react';
+import { Cpu, ExternalLink, Layers, List, Pencil, Plus, Server, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, DeviceRole, Rack, Site } from '../types';
+import { Device, DeviceRole, DeviceRoleOption, Rack, Site } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { CreatableSelect } from '../components/CreatableSelect';
+import { ManageRolesModal } from '../components/ManageRolesModal';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -32,6 +33,8 @@ export const DevicesPage: React.FC = () => {
   const [devices, setDevices] = useState<Device[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [racks, setRacks] = useState<Rack[]>([]);
+  const [roleOptions, setRoleOptions] = useState<DeviceRoleOption[]>([]);
+  const [manageRolesOpen, setManageRolesOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [viewMode, setViewMode] = useState<'grouped' | 'unified'>('grouped');
@@ -53,14 +56,16 @@ export const DevicesPage: React.FC = () => {
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
-    const [d, s, r] = await Promise.all([
+    const [d, s, r, ro] = await Promise.all([
       api.get<Device[]>('/devices'),
       api.get<Site[]>('/sites'),
       api.get<Rack[]>('/racks'),
+      api.get<DeviceRoleOption[]>('/devices/roles'),
     ]);
     setDevices(d);
     setSites(s);
     setRacks(r);
+    setRoleOptions(ro);
     if (!siteId && s.length > 0) setSiteId(String(s[0].id));
   };
 
@@ -141,7 +146,12 @@ export const DevicesPage: React.FC = () => {
     await load();
   };
 
-  const availableRoles = Array.from(new Set([...PRESET_ROLES, ...devices.map((d) => d.role)]));
+  const availableRoles = Array.from(
+    new Set([
+      ...(roleOptions.length > 0 ? roleOptions.map((r) => r.name) : PRESET_ROLES),
+      ...devices.map((d) => d.role),
+    ])
+  );
 
   const filtered = devices.filter(
     (d) =>
@@ -371,12 +381,22 @@ export const DevicesPage: React.FC = () => {
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="pve-02" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Role</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--fg-muted)]">Role</span>
+                <button
+                  type="button"
+                  onClick={() => setManageRolesOpen(true)}
+                  className="inline-flex items-center gap-1 text-[10px] text-indigo-400 hover:underline"
+                  title="Add, rename, or delete role options"
+                >
+                  <SlidersHorizontal className="w-2.5 h-2.5" /> Manage
+                </button>
+              </div>
               <CreatableSelect
                 required
                 value={role}
                 onChange={setRole}
-                options={availableRoles}
+                options={roleOptions.length > 0 ? roleOptions.map((r) => r.name) : PRESET_ROLES}
                 placeholder="e.g. firewall, ups, pdu..."
               />
             </label>
@@ -434,6 +454,18 @@ export const DevicesPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ManageRolesModal
+        open={manageRolesOpen}
+        roles={roleOptions}
+        onClose={() => setManageRolesOpen(false)}
+        onChanged={async (renamedFrom, renamedTo) => {
+          if (renamedFrom && renamedTo && role === renamedFrom) {
+            setRole(renamedTo);
+          }
+          await load();
+        }}
+      />
     </div>
   );
 };
