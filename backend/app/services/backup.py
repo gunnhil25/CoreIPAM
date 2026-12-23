@@ -18,6 +18,7 @@ from app.models import (
     DeviceRoleOption,
     IPAddress,
     Link,
+    OptionItem,
     Rack,
     Site,
     Subnet,
@@ -224,6 +225,10 @@ def export_backup(db: Session) -> dict[str, Any]:
         {"id": dr.id, "name": dr.name}
         for dr in db.query(DeviceRoleOption).order_by(DeviceRoleOption.id).all()
     ]
+    option_items = [
+        {"id": oi.id, "category": oi.category, "name": oi.name}
+        for oi in db.query(OptionItem).order_by(OptionItem.id).all()
+    ]
 
     return {
         "schema_version": "coreipam-v1",
@@ -235,6 +240,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "subnets": subnets,
             "devices": devices,
             "device_roles": device_roles,
+            "option_items": option_items,
             "ip_addresses": ips,
             "links": links,
             "wireless_ssids": wireless,
@@ -460,6 +466,12 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
         db.flush()
         for dr in data["device_roles"]:
             db.add(DeviceRoleOption(id=dr["id"], name=dr["name"]))
+
+    if "option_items" in data and data["option_items"]:
+        db.query(OptionItem).delete()
+        db.flush()
+        for oi in data["option_items"]:
+            db.add(OptionItem(id=oi["id"], category=oi["category"], name=oi["name"]))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
     db.commit()

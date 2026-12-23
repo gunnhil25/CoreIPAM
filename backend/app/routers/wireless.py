@@ -8,6 +8,7 @@ from app.services.auth import get_current_user, require_editor
 from app.models import Device, Site, WirelessSSID
 from app.schemas import WirelessCreate, WirelessRead, WirelessUpdate
 from app.services.audit import log_change
+from app.routers.options import ensure_option_item
 
 router = APIRouter(prefix="/wireless", tags=["wireless"])
 
@@ -60,6 +61,8 @@ def create_wireless(payload: WirelessCreate, db: Session = Depends(get_db)) -> W
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
     data = payload.model_dump(exclude={"ap_device_ids"})
+    data["security"] = data["security"].strip()
+    ensure_option_item(db, "wireless_security", data["security"])
     w = WirelessSSID(**data)
     if payload.ap_device_ids:
         w.broadcasting_aps = db.query(Device).filter(Device.id.in_(payload.ap_device_ids)).all()
@@ -76,6 +79,9 @@ def update_wireless(ssid_id: int, payload: WirelessUpdate, db: Session = Depends
     if not w:
         raise HTTPException(status_code=404, detail="Wireless SSID not found.")
     data = payload.model_dump(exclude_unset=True, exclude={"ap_device_ids"})
+    if "security" in data and data["security"] is not None:
+        data["security"] = data["security"].strip()
+        ensure_option_item(db, "wireless_security", data["security"])
     for k, v in data.items():
         setattr(w, k, v)
     if payload.ap_device_ids is not None:

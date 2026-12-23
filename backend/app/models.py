@@ -121,6 +121,15 @@ class DeviceRoleOption(Base):
     name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
 
 
+class OptionItem(Base):
+    __tablename__ = "option_items"
+    __table_args__ = (UniqueConstraint("category", "name", name="uq_option_items_category_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class Device(Base):
     __tablename__ = "devices"
 

@@ -493,6 +493,38 @@ def test_device_roles_crud_and_rename_sync(client):
     assert not any(r["id"] == role_id for r in roles_after)
 
 
+def test_generic_options_crud_and_rename_sync(client):
+    opts = client.get("/api/v1/options?category=link_type").json()
+    assert any(o["name"] == "fiber" for o in opts)
+
+    created = client.post("/api/v1/options", json={"category": "link_type", "name": "twinax"})
+    assert created.status_code == 201
+    opt_id = created.json()["id"]
+
+    # Create a link using that type
+    site = client.post("/api/v1/sites", json={"name": "Opt Lab"}).json()
+    d1 = client.post("/api/v1/devices", json={"name": "sw1", "role": "switch", "site_id": site["id"]}).json()
+    d2 = client.post("/api/v1/devices", json={"name": "srv1", "role": "server", "site_id": site["id"]}).json()
+    lk = client.post("/api/v1/links", json={
+        "source_device_id": d1["id"],
+        "target_device_id": d2["id"],
+        "link_type": "twinax",
+    }).json()
+    assert lk["link_type"] == "twinax"
+
+    # Rename option -> updates existing link
+    upd = client.put(f"/api/v1/options/{opt_id}", json={"name": "dac-twinax"})
+    assert upd.status_code == 200
+    links = client.get("/api/v1/links").json()
+    assert next(x for x in links if x["id"] == lk["id"])["link_type"] == "dac-twinax"
+
+    # Delete option
+    assert client.delete(f"/api/v1/options/{opt_id}").status_code == 204
+    after = client.get("/api/v1/options?category=link_type").json()
+    assert not any(o["id"] == opt_id for o in after)
+
+
+
 
 
 

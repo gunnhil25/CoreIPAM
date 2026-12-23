@@ -234,6 +234,26 @@ class DeviceRoleOptionRead(DeviceRoleOptionBase):
     id: int
 
 
+# --- Generic Dropdown Options ---
+OptionCategory = Literal["link_type", "wireless_security", "vpn_protocol"]
+
+
+class OptionItemCreate(BaseModel):
+    category: OptionCategory
+    name: str = Field(..., min_length=1, max_length=64)
+
+
+class OptionItemUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+
+
+class OptionItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    category: OptionCategory
+    name: str
+
+
 # --- Devices ---
 class DeviceBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)

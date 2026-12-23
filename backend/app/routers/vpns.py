@@ -8,6 +8,7 @@ from app.services.auth import get_current_user, require_editor
 from app.models import VPN
 from app.schemas import VPNCreate, VPNRead, VPNUpdate
 from app.services.audit import log_change
+from app.routers.options import ensure_option_item
 
 router = APIRouter(prefix="/vpns", tags=["vpns"])
 
@@ -37,6 +38,8 @@ def list_vpns(db: Session = Depends(get_db)) -> list[VPNRead]:
 @router.post("", response_model=VPNRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
 def create_vpn(payload: VPNCreate, db: Session = Depends(get_db)) -> VPNRead:
     data = payload.model_dump()
+    data["protocol"] = data["protocol"].strip()
+    ensure_option_item(db, "vpn_protocol", data["protocol"])
     data["peers"] = [p.model_dump() for p in payload.peers]
     v = VPN(**data)
     db.add(v)
@@ -53,6 +56,9 @@ def update_vpn(vpn_id: int, payload: VPNUpdate, db: Session = Depends(get_db)) -
     if not v:
         raise HTTPException(status_code=404, detail="VPN not found.")
     data = payload.model_dump(exclude_unset=True)
+    if "protocol" in data and data["protocol"] is not None:
+        data["protocol"] = data["protocol"].strip()
+        ensure_option_item(db, "vpn_protocol", data["protocol"])
     if "peers" in data and data["peers"] is not None:
         data["peers"] = [p.model_dump() if hasattr(p, "model_dump") else p for p in data["peers"]]
     for k, val in data.items():
