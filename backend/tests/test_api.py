@@ -65,27 +65,27 @@ def test_rack_u_overlap_validation(client):
     rack = client.post("/api/v1/racks", json={"name": "R1", "site_id": site["id"], "total_u_height": 12}).json()
 
     d1 = client.post("/api/v1/devices", json={
-        "name": "srv-1",
+        "name": "tiny-pc-1",
         "role": "server",
         "site_id": site["id"],
         "rack_id": rack["id"],
         "rack_u_position": 5,
-        "rack_u_height": 2,
+        "rack_u_height": 1,
     })
     assert d1.status_code == 201
 
-    # Overlap U6-U7 with U5-U6
+    # Sharing the same 1U rack shelf (e.g. 2x Lenovo Tiny PCs on U5) is allowed
     d2 = client.post("/api/v1/devices", json={
-        "name": "srv-2",
+        "name": "tiny-pc-2",
         "role": "server",
         "site_id": site["id"],
         "rack_id": rack["id"],
-        "rack_u_position": 6,
-        "rack_u_height": 2,
+        "rack_u_position": 5,
+        "rack_u_height": 1,
     })
-    assert d2.status_code == 409
+    assert d2.status_code == 201
 
-    # Out of range
+    # Out of range still rejected
     d3 = client.post("/api/v1/devices", json={
         "name": "srv-3",
         "role": "server",
@@ -98,7 +98,8 @@ def test_rack_u_overlap_validation(client):
 
     elev = client.get(f"/api/v1/racks/{rack['id']}/elevation")
     assert elev.status_code == 200
-    assert len(elev.json()["devices"]) == 1
+    assert len(elev.json()["devices"]) == 2
+    assert elev.json()["rack"]["used_u"] == 1
 
 
 def test_seed_topology_search_and_backup_roundtrip(client):
@@ -293,6 +294,175 @@ def test_csv_exports_and_server_snapshots(client):
 
     deleted = client.delete(f"/api/v1/backup/snapshots/{fname}")
     assert deleted.status_code == 200
+
+
+def test_ipv6_dual_stack_ipam(client):
+    site = client.post("/api/v1/sites", json={"name": "DualStack Lab"}).json()
+
+    # Create IPv4 and IPv6 subnets in the same site
+    v4_sub = client.post("/api/v1/subnets", json={
+        "cidr": "10.50.0.0/24",
+        "site_id": site["id"],
+        "gateway_ip": "10.50.0.1",
+    })
+    assert v4_sub.status_code == 201
+    assert v4_sub.json()["ip_version"] == 4
+    assert v4_sub.json()["supports_grid"] is True
+
+    v6_sub = client.post("/api/v1/subnets", json={
+        "cidr": "2001:0db8:10::/64",
+        "site_id": site["id"],
+        "gateway_ip": "2001:db8:10::1",
+        "dhcp_start": "2001:db8:10::100",
+        "dhcp_end": "2001:db8:10::200",
+    })
+    assert v6_sub.status_code == 201
+    v6_data = v6_sub.json()
+    assert v6_data["cidr"] == "2001:db8:10::/64"
+    assert v6_data["ip_version"] == 6
+    assert v6_data["supports_grid"] is False
+    assert v6_data["total_usable_display"] == "2^64"
+    assert v6_data["next_available_ip"] == "2001:db8:10::2"
+
+    # Overlapping IPv6 prefix rejected
+    overlap_v6 = client.post("/api/v1/subnets", json={"cidr": "2001:db8:10::/80", "site_id": site["id"]})
+    assert overlap_v6.status_code == 409
+
+    # Small IPv6 /120 supports grid
+    v6_small = client.post("/api/v1/subnets", json={"cidr": "fd00:99::/120", "site_id": site["id"]})
+    assert v6_small.status_code == 201
+    assert v6_small.json()["supports_grid"] is True
+
+    # Mismatched IPv4 inside IPv6 subnet rejected
+    bad_ip = client.post("/api/v1/ips", json={"ip_address": "10.50.0.5", "subnet_id": v6_data["id"]})
+    assert bad_ip.status_code == 400
+
+    # Allocate IPv6 addresses and verify canonicalization + sorting + sparse grid response
+    dev = client.post("/api/v1/devices", json={"name": "dual-srv", "role": "server", "site_id": site["id"]}).json()
+    ip_v6_a = client.post("/api/v1/ips", json={
+        "ip_address": "2001:0db8:10::10",
+        "subnet_id": v6_data["id"],
+        "device_id": dev["id"],
+        "hostname": "dual-srv.lan",
+    })
+    assert ip_v6_a.status_code == 201
+    assert ip_v6_a.json()["ip_address"] == "2001:db8:10::10"
+    assert ip_v6_a.json()["ip_version"] == 6
+
+    ip_v6_b = client.post("/api/v1/ips", json={
+        "ip_address": "2001:db8:10::2",
+        "subnet_id": v6_data["id"],
+    })
+    assert ip_v6_b.status_code == 201
+
+    grid_v6 = client.get(f"/api/v1/subnets/{v6_data['id']}/grid").json()
+    assert grid_v6["supports_grid"] is False
+    assert grid_v6["slots"] == []
+    assert [s["ip"] for s in grid_v6["allocated_ips"]] == ["2001:db8:10::2", "2001:db8:10::10"]
+    assert grid_v6["subnet"]["next_available_ip"] == "2001:db8:10::3"
+
+    # Filter endpoints by ip_version
+    v6_list = client.get("/api/v1/subnets?ip_version=6").json()
+    assert len(v6_list) == 2
+    v6_ips = client.get("/api/v1/ips?ip_version=6").json()
+    assert len(v6_ips) == 2
+
+    # Small /120 IPv6 grid has 256 slots
+    small_grid = client.get(f"/api/v1/subnets/{v6_small.json()['id']}/grid").json()
+    assert small_grid["supports_grid"] is True
+    assert len(small_grid["slots"]) == 256
+
+
+def test_topology_modes_annotations_and_saved_views(client):
+    assert client.post("/api/v1/seed/homelab").status_code == 200
+
+    # All 4 topology modes return valid graphs
+    for mode in ("physical", "logical", "rack", "site"):
+        res = client.get(f"/api/v1/topology?mode={mode}")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["mode"] == mode
+        assert len(body["nodes"]) > 0
+        if mode in ("logical", "rack", "site"):
+            assert any(n["type"] == "groupNode" for n in body["nodes"])
+
+    # Annotations CRUD
+    ann = client.post("/api/v1/topology/annotations", json={
+        "view_mode": "physical",
+        "scope_key": "site=all:vlan=all:role=all",
+        "kind": "zone",
+        "label": "DMZ Zone",
+        "color": "#ef4444",
+        "x": 50,
+        "y": 50,
+        "width": 320,
+        "height": 220,
+    })
+    assert ann.status_code == 201
+    ann_id = ann.json()["id"]
+
+    phys = client.get("/api/v1/topology?mode=physical").json()
+    assert any(a["id"] == ann_id and a["label"] == "DMZ Zone" for a in phys["annotations"])
+
+    upd = client.put(f"/api/v1/topology/annotations/{ann_id}", json={"label": "Core DMZ", "x": 100})
+    assert upd.status_code == 200
+    assert upd.json()["label"] == "Core DMZ"
+
+    # Saved Named Views CRUD
+    view = client.post("/api/v1/topology/views", json={
+        "name": "Executive Overview",
+        "description": "Hawk's-eye site layout",
+        "view_mode": "site",
+        "layout_direction": "RIGHT",
+        "filters": {"site_id": "", "show_wireless": True},
+        "positions": {"device-1": {"x": 10, "y": 20}},
+        "annotations": [],
+    })
+    assert view.status_code == 201
+    view_id = view.json()["id"]
+
+    views = client.get("/api/v1/topology/views").json()
+    assert any(v["id"] == view_id and v["name"] == "Executive Overview" for v in views)
+
+    assert client.delete(f"/api/v1/topology/annotations/{ann_id}").status_code == 204
+    assert client.delete(f"/api/v1/topology/views/{view_id}").status_code == 204
+
+
+def test_custom_roles_and_custom_fields(client):
+    site = client.post("/api/v1/sites", json={
+        "name": "Custom Lab",
+        "custom_fields": {"Power Circuit": "20A-A"},
+    }).json()
+    assert site["custom_fields"] == {"Power Circuit": "20A-A"}
+
+    # Custom device role (outside default preset list) + custom fields
+    dev = client.post("/api/v1/devices", json={
+        "name": "pdu-rack-01",
+        "role": "smart-pdu",
+        "site_id": site["id"],
+        "custom_fields": {"Asset Tag": "LAB-042", "Outlets": "8"},
+    })
+    assert dev.status_code == 201
+    body = dev.json()
+    assert body["role"] == "smart-pdu"
+    assert body["custom_fields"] == {"Asset Tag": "LAB-042", "Outlets": "8"}
+
+    # Update custom fields & role
+    upd = client.put(f"/api/v1/devices/{body['id']}", json={
+        "role": "ups",
+        "custom_fields": {"Asset Tag": "LAB-042", "Battery": "1500VA"},
+    })
+    assert upd.status_code == 200
+    assert upd.json()["role"] == "ups"
+    assert upd.json()["custom_fields"]["Battery"] == "1500VA"
+
+    # Backup round-trip preserves custom_fields
+    exported = client.get("/api/v1/backup/export").json()
+    assert client.post("/api/v1/backup/import", json=exported).status_code == 200
+    devices = client.get("/api/v1/devices").json()
+    assert devices[0]["custom_fields"]["Battery"] == "1500VA"
+
+
 
 
 
