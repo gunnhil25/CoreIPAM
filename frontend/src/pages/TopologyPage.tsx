@@ -9,6 +9,7 @@ import {
   Node,
   ReactFlow,
   ReactFlowProvider,
+  reconnectEdge,
   SelectionMode,
   useEdgesState,
   useNodesState,
@@ -54,7 +55,7 @@ import {
 
 const elk = new ELK();
 
-function styleEdge(e: Edge, showLabels: boolean): Edge {
+function styleEdge(e: Edge, showLabels: boolean, layoutDir: LayoutDirection, canEdit: boolean): Edge {
   const linkType = String(e.data?.link_type || 'ethernet');
   const speed = String(e.data?.speed || '').toUpperCase();
   const isHighSpeed = speed.includes('10G') || speed.includes('25G') || speed.includes('40G') || speed.includes('100G');
@@ -78,8 +79,15 @@ function styleEdge(e: Edge, showLabels: boolean): Edge {
     strokeDasharray = '4 4';
   }
 
+  const isLeafTarget = e.data?.kind === 'wireless' || e.data?.kind === 'vpn';
+  const defaultSourceHandle = layoutDir === 'RIGHT' ? 'right' : 'bottom';
+  const defaultTargetHandle = isLeafTarget ? 'top' : layoutDir === 'RIGHT' ? 'left' : 'top';
+
   return {
     ...e,
+    sourceHandle: e.sourceHandle ?? defaultSourceHandle,
+    targetHandle: e.targetHandle ?? defaultTargetHandle,
+    reconnectable: e.data?.kind === 'link' && canEdit,
     label: showLabels ? e.label : undefined,
     style: { stroke, strokeWidth, ...(strokeDasharray ? { strokeDasharray } : {}) },
     labelStyle: { fill: 'var(--fg)', fontSize: 10, fontWeight: 500 },
@@ -226,6 +234,8 @@ const TopologyCanvasInner: React.FC = () => {
   const [connectPair, setConnectPair] = useState<{
     source: { id: number; label: string };
     target: { id: number; label: string };
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
   } | null>(null);
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [addAnnKind, setAddAnnKind] = useState<AnnotationKind | null>(null);
@@ -282,10 +292,11 @@ const TopologyCanvasInner: React.FC = () => {
         });
       }
 
+      const activeDir = overrideDir || layoutDir;
       const visibleIds = new Set(rawNodes.map((n) => n.id));
       rawEdges = rawEdges
         .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
-        .map((e) => styleEdge(e, showEdgeLabels));
+        .map((e) => styleEdge(e, showEdgeLabels, activeDir, canEdit));
 
       const annNodes = showZones ? (res.annotations || []).map(annotationToNode) : [];
       const combined = [...annNodes, ...rawNodes];
@@ -340,7 +351,7 @@ const TopologyCanvasInner: React.FC = () => {
         setEdges(rawEdges);
       }
     },
-    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, setNodes, setEdges]
+    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, canEdit, setNodes, setEdges]
   );
 
   useEffect(() => {
@@ -423,6 +434,8 @@ const TopologyCanvasInner: React.FC = () => {
         setConnectPair({
           source: { id: Number(srcNode.data.device_id), label: String(srcNode.data.label) },
           target: { id: Number(dstNode.data.device_id), label: String(dstNode.data.label) },
+          sourceHandle: conn.sourceHandle ?? null,
+          targetHandle: conn.targetHandle ?? null,
         });
       }
     },
@@ -438,6 +451,29 @@ const TopologyCanvasInner: React.FC = () => {
     });
     await loadTopology(false, currentPositions);
   }, [loadTopology]);
+
+  const handleReconnect = useCallback(
+    async (oldEdge: Edge, newConnection: Connection) => {
+      if (!canEdit || oldEdge.data?.kind !== 'link' || !oldEdge.data?.link_id) return;
+      if (!newConnection.source || !newConnection.target || newConnection.source === newConnection.target) return;
+      const srcNode = nodesRef.current.find((n) => n.id === newConnection.source);
+      const dstNode = nodesRef.current.find((n) => n.id === newConnection.target);
+      if (srcNode?.data?.kind !== 'device' || dstNode?.data?.kind !== 'device') return;
+
+      setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
+      try {
+        await api.put(`/links/${oldEdge.data.link_id}`, {
+          source_device_id: Number(srcNode.data.device_id),
+          target_device_id: Number(dstNode.data.device_id),
+          source_handle: newConnection.sourceHandle || null,
+          target_handle: newConnection.targetHandle || null,
+        });
+      } catch {
+        await reloadPreservingPositions();
+      }
+    },
+    [canEdit, setEdges, reloadPreservingPositions]
+  );
 
   const persistMovedNodes = useCallback(
     async (movedNodes: Node[]) => {
@@ -825,6 +861,8 @@ const TopologyCanvasInner: React.FC = () => {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={handleConnect}
+          onReconnect={handleReconnect}
+          edgesReconnectable={canEdit}
           onNodeDragStop={handleNodeDragStop}
           onSelectionDragStop={handleSelectionDragStop}
           selectionOnDrag={dragMode === 'select'}
@@ -888,6 +926,8 @@ const TopologyCanvasInner: React.FC = () => {
         open={!!connectPair}
         sourceDevice={connectPair?.source || null}
         targetDevice={connectPair?.target || null}
+        sourceHandle={connectPair?.sourceHandle}
+        targetHandle={connectPair?.targetHandle}
         vlans={vlans}
         onClose={() => setConnectPair(null)}
         onCreated={reloadPreservingPositions}

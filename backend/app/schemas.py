@@ -305,11 +305,16 @@ class DeviceRead(DeviceBase):
 
 
 # --- Links ---
+HandlePosition = Literal["top", "right", "bottom", "left"]
+
+
 class LinkBase(BaseModel):
     source_device_id: int
     source_interface: str = ""
+    source_handle: HandlePosition | None = None
     target_device_id: int
     target_interface: str = ""
+    target_handle: HandlePosition | None = None
     link_type: LinkType = Field(default="ethernet", min_length=1, max_length=64)
     speed: str | None = None
     untagged_vlan_id: int | None = None
@@ -325,8 +330,10 @@ class LinkCreate(LinkBase):
 class LinkUpdate(BaseModel):
     source_device_id: int | None = None
     source_interface: str | None = None
+    source_handle: HandlePosition | None = None
     target_device_id: int | None = None
     target_interface: str | None = None
+    target_handle: HandlePosition | None = None
     link_type: LinkType | None = Field(default=None, min_length=1, max_length=64)
     speed: str | None = None
     untagged_vlan_id: int | None = None
@@ -340,9 +347,11 @@ class LinkRead(BaseModel):
     source_device_id: int
     source_device_name: str | None = None
     source_interface: str
+    source_handle: HandlePosition | None = None
     target_device_id: int
     target_device_name: str | None = None
     target_interface: str
+    target_handle: HandlePosition | None = None
     link_type: LinkType
     speed: str | None = None
     untagged_vlan_id: int | None = None

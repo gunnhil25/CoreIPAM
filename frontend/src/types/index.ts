@@ -150,14 +150,18 @@ export interface Device {
   child_count: number;
 }
 
+export type HandlePosition = 'top' | 'right' | 'bottom' | 'left';
+
 export interface Link {
   id: number;
   source_device_id: number;
   source_device_name?: string | null;
   source_interface: string;
+  source_handle?: HandlePosition | null;
   target_device_id: number;
   target_device_name?: string | null;
   target_interface: string;
+  target_handle?: HandlePosition | null;
   link_type: LinkType;
   speed?: string | null;
   untagged_vlan_id?: number | null;
@@ -284,6 +288,8 @@ export interface TopologyResponse {
     id: string;
     source: string;
     target: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
     label?: string;
     type?: string;
     animated?: boolean;

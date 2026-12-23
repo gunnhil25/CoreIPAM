@@ -95,7 +95,7 @@ def _build_link_edge(lk: Link, compact_label: bool = False) -> dict[str, Any]:
         label_parts.append(lk.speed)
     if not compact_label and (lk.source_interface or lk.target_interface):
         label_parts.append(f"{lk.source_interface} ↔ {lk.target_interface}".strip(" ↔"))
-    return {
+    edge: dict[str, Any] = {
         "id": f"link-{lk.id}",
         "source": f"device-{lk.source_device_id}",
         "target": f"device-{lk.target_device_id}",
@@ -111,6 +111,8 @@ def _build_link_edge(lk: Link, compact_label: bool = False) -> dict[str, Any]:
             "target_device_id": lk.target_device_id,
             "source_interface": lk.source_interface,
             "target_interface": lk.target_interface,
+            "source_handle": lk.source_handle,
+            "target_handle": lk.target_handle,
             "untagged_vlan_id": lk.untagged_vlan_id,
             "untagged_vlan_tag": lk.untagged_vlan.vlan_id if lk.untagged_vlan else None,
             "untagged_vlan_name": lk.untagged_vlan.name if lk.untagged_vlan else None,
@@ -120,6 +122,11 @@ def _build_link_edge(lk: Link, compact_label: bool = False) -> dict[str, Any]:
             "custom_fields": lk.custom_fields or {},
         },
     }
+    if lk.source_handle:
+        edge["sourceHandle"] = lk.source_handle
+    if lk.target_handle:
+        edge["targetHandle"] = lk.target_handle
+    return edge
 
 
 def _append_wireless_and_vpns(

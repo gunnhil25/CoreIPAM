@@ -524,6 +524,42 @@ def test_generic_options_crud_and_rename_sync(client):
     assert not any(o["id"] == opt_id for o in after)
 
 
+def test_link_topology_handles_persistence_and_backup(client):
+    site = client.post("/api/v1/sites", json={"name": "Handle Lab"}).json()
+    d1 = client.post("/api/v1/devices", json={"name": "core-rtr", "role": "router", "site_id": site["id"]}).json()
+    d2 = client.post("/api/v1/devices", json={"name": "core-sw", "role": "switch", "site_id": site["id"]}).json()
+
+    lk = client.post("/api/v1/links", json={
+        "source_device_id": d1["id"],
+        "target_device_id": d2["id"],
+        "source_handle": "left",
+        "target_handle": "right",
+        "link_type": "fiber",
+    })
+    assert lk.status_code == 201
+    link_id = lk.json()["id"]
+    assert lk.json()["source_handle"] == "left"
+    assert lk.json()["target_handle"] == "right"
+
+    topo = client.get("/api/v1/topology?mode=physical").json()
+    edge = next(e for e in topo["edges"] if e["id"] == f"link-{link_id}")
+    assert edge["sourceHandle"] == "left"
+    assert edge["targetHandle"] == "right"
+
+    upd = client.put(f"/api/v1/links/{link_id}", json={"source_handle": "top", "target_handle": "bottom"})
+    assert upd.status_code == 200
+    assert upd.json()["source_handle"] == "top"
+    assert upd.json()["target_handle"] == "bottom"
+
+    # Backup round-trip preserves handles
+    exported = client.get("/api/v1/backup/export").json()
+    assert client.post("/api/v1/backup/import", json=exported).status_code == 200
+    topo2 = client.get("/api/v1/topology?mode=physical").json()
+    edge2 = next(e for e in topo2["edges"] if e["id"] == f"link-{link_id}")
+    assert edge2["sourceHandle"] == "top"
+    assert edge2["targetHandle"] == "bottom"
+
+
 
 
 

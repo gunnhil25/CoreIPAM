@@ -13,10 +13,12 @@ export const ConnectLinkModal: React.FC<{
   open: boolean;
   sourceDevice: { id: number; label: string } | null;
   targetDevice: { id: number; label: string } | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
   vlans: VLAN[];
   onClose: () => void;
   onCreated: () => Promise<void>;
-}> = ({ open, sourceDevice, targetDevice, vlans, onClose, onCreated }) => {
+}> = ({ open, sourceDevice, targetDevice, sourceHandle, targetHandle, vlans, onClose, onCreated }) => {
   const [linkType, setLinkType] = useState<LinkType>('ethernet');
   const [linkTypeOpts, setLinkTypeOpts] = useState<string[]>(LINK_TYPES);
   const [speed, setSpeed] = useState('1G');
@@ -43,8 +45,10 @@ export const ConnectLinkModal: React.FC<{
       await api.post('/links', {
         source_device_id: sourceDevice.id,
         source_interface: srcIface,
+        source_handle: sourceHandle || null,
         target_device_id: targetDevice.id,
         target_interface: dstIface,
+        target_handle: targetHandle || null,
         link_type: linkType,
         speed: speed || null,
         untagged_vlan_id: untaggedVlanId ? Number(untaggedVlanId) : null,

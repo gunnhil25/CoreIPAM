@@ -91,8 +91,10 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
           : 'hover:border-indigo-500/70'
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >
-      <Handle id="top" type="target" position={Position.Top} className="canvas-handle" />
-      <Handle id="left" type="target" position={Position.Left} className="canvas-handle" />
+      <Handle id="top" type="source" position={Position.Top} className="canvas-handle" />
+      <Handle id="right" type="source" position={Position.Right} className="canvas-handle" />
+      <Handle id="bottom" type="source" position={Position.Bottom} className="canvas-handle" />
+      <Handle id="left" type="source" position={Position.Left} className="canvas-handle" />
       <div className="flex items-start gap-2.5">
         <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${accent}`}>
           <Icon className="w-4 h-4" />
@@ -158,8 +160,6 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
           )}
         </div>
       </div>
-      <Handle id="right" type="source" position={Position.Right} className="canvas-handle" />
-      <Handle id="bottom" type="source" position={Position.Bottom} className="canvas-handle" />
     </div>
   );
 };

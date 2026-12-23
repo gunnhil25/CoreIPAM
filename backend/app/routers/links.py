@@ -19,9 +19,11 @@ def _to_read(lk: Link) -> LinkRead:
         source_device_id=lk.source_device_id,
         source_device_name=lk.source_device.name if lk.source_device else None,
         source_interface=lk.source_interface,
+        source_handle=lk.source_handle,  # type: ignore[arg-type]
         target_device_id=lk.target_device_id,
         target_device_name=lk.target_device.name if lk.target_device else None,
         target_interface=lk.target_interface,
+        target_handle=lk.target_handle,  # type: ignore[arg-type]
         link_type=lk.link_type,  # type: ignore[arg-type]
         speed=lk.speed,
         untagged_vlan_id=lk.untagged_vlan_id,
