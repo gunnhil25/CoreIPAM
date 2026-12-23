@@ -37,9 +37,7 @@ export const LoginPage: React.FC = () => {
     <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg)] text-[var(--fg)]">
       <div className="w-full max-w-sm rounded-2xl border bg-[var(--surface)] shadow-2xl p-6 space-y-5">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-500 flex items-center justify-center text-white font-bold text-sm shadow-sm">
-            IP
-          </div>
+          <img src="/favicon.svg" alt="CoreIPAM" className="w-9 h-9 rounded-xl shadow-sm shrink-0" />
           <div>
             <h1 className="text-base font-semibold leading-none tracking-tight">CoreIPAM</h1>
             <p className="text-xs text-[var(--fg-muted)] mt-1">

@@ -65,9 +65,7 @@ export const Layout: React.FC = () => {
     <div className="flex flex-col h-full">
       <div className="h-14 px-4 flex items-center justify-between border-b">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-indigo-500 flex items-center justify-center text-white font-bold text-xs shadow-sm">
-            IP
-          </div>
+          <img src="/favicon.svg" alt="CoreIPAM" className="w-7 h-7 rounded-lg shadow-sm shrink-0" />
           <div>
             <div className="text-sm font-semibold leading-none tracking-tight">CoreIPAM</div>
             <div className="text-[10px] text-[var(--fg-muted)] mt-0.5">Network &amp; Topology</div>
