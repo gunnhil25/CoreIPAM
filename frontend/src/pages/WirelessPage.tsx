@@ -1,10 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { Device, Site, VLAN, WirelessSecurity, WirelessSSID } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import {
+  CustomFieldEntry,
+  CustomFieldsBadges,
+  CustomFieldsEditor,
+  entriesToRecord,
+  recordToEntries,
+} from '../components/CustomFieldsEditor';
+
+const PRESET_SECURITY = ['WPA3', 'WPA2/WPA3', 'WPA2-Enterprise', 'WPA3-Enterprise', 'Open', 'Captive Portal'];
 
 export const WirelessPage: React.FC = () => {
   const [ssids, setSsids] = useState<WirelessSSID[]>([]);
@@ -12,13 +21,18 @@ export const WirelessPage: React.FC = () => {
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<WirelessSSID | null>(null);
+  const [error, setError] = useState('');
 
   const [ssid, setSsid] = useState('');
   const [security, setSecurity] = useState<WirelessSecurity>('WPA2/WPA3');
   const [bands, setBands] = useState<string[]>(['2.4GHz', '5GHz']);
   const [siteId, setSiteId] = useState('');
   const [vlanId, setVlanId] = useState('');
+  const [apDeviceIds, setApDeviceIds] = useState<number[]>([]);
   const [hidden, setHidden] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
     const [w, s, v, d] = await Promise.all([
@@ -41,27 +55,74 @@ export const WirelessPage: React.FC = () => {
   const toggleBand = (b: string) =>
     setBands((prev) => (prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]));
 
+  const toggleAp = (id: number) =>
+    setApDeviceIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const openCreate = () => {
+    setError('');
+    setEditing(null);
+    const defaultSite = sites[0] ? String(sites[0].id) : '';
+    setSsid('');
+    setSecurity('WPA2/WPA3');
+    setBands(['2.4GHz', '5GHz']);
+    setSiteId(defaultSite);
+    setVlanId('');
+    setApDeviceIds(devices.filter((d) => d.role === 'ap' && String(d.site_id) === defaultSite).map((d) => d.id));
+    setHidden(false);
+    setNotes('');
+    setCustomFields([]);
+    setOpen(true);
+  };
+
+  const openEdit = (w: WirelessSSID) => {
+    setError('');
+    setEditing(w);
+    setSsid(w.ssid);
+    setSecurity(w.security);
+    setBands(w.bands || []);
+    setSiteId(String(w.site_id));
+    setVlanId(w.vlan_id ? String(w.vlan_id) : '');
+    setApDeviceIds(w.ap_device_ids || []);
+    setHidden(w.hidden);
+    setNotes(w.notes || '');
+    setCustomFields(recordToEntries(w.custom_fields));
+    setOpen(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const apIds = devices.filter((d) => d.role === 'ap' && d.site_id === Number(siteId)).map((d) => d.id);
-    await api.post('/wireless', {
-      ssid,
-      security,
-      bands,
-      site_id: Number(siteId),
-      vlan_id: vlanId ? Number(vlanId) : null,
-      ap_device_ids: apIds,
-      hidden,
-    });
-    setOpen(false);
-    setSsid('');
-    await load();
+    setError('');
+    try {
+      const payload = {
+        ssid,
+        security,
+        bands,
+        site_id: Number(siteId),
+        vlan_id: vlanId ? Number(vlanId) : null,
+        ap_device_ids: apDeviceIds,
+        hidden,
+        notes: notes || null,
+        custom_fields: entriesToRecord(customFields),
+      };
+      if (editing) {
+        await api.put(`/wireless/${editing.id}`, payload);
+      } else {
+        await api.post('/wireless', payload);
+      }
+      setOpen(false);
+      setEditing(null);
+      await load();
+    } catch (err: any) {
+      setError(err.message);
+    }
   };
 
   const handleDelete = async (id: number) => {
     await api.del(`/wireless/${id}`);
     await load();
   };
+
+  const siteAps = devices.filter((d) => d.role === 'ap' && String(d.site_id) === siteId);
 
   return (
     <div className="space-y-4">
@@ -70,7 +131,7 @@ export const WirelessPage: React.FC = () => {
           <h1 className="text-xl font-semibold tracking-tight">Wireless SSIDs</h1>
           <p className="text-xs text-[var(--fg-muted)]">Wi-Fi networks, security modes, bands, and VLAN mappings</p>
         </div>
-        <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
+        <button onClick={openCreate} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
           <Plus className="w-3.5 h-3.5" /> Add SSID
         </button>
       </div>
@@ -94,14 +155,21 @@ export const WirelessPage: React.FC = () => {
               {ssids.map((w) => (
                 <tr key={w.id} className="hover:bg-[var(--surface-2)]/40">
                   <td className="px-4 py-2.5 font-medium">
-                    {w.ssid} {w.hidden && <Badge label="hidden" tone="reserved" className="ml-1" />}
+                    <div>
+                      {w.ssid} {w.hidden && <Badge label="hidden" tone="reserved" className="ml-1" />}
+                    </div>
+                    {w.notes && <div className="text-[11px] font-normal text-[var(--fg-muted)]">{w.notes}</div>}
+                    <div className="font-normal"><CustomFieldsBadges fields={w.custom_fields} /></div>
                   </td>
                   <td className="px-4 py-2.5"><Badge label={w.security} tone="active" /></td>
                   <td className="px-4 py-2.5 font-mono text-[var(--fg-muted)]">{w.bands.join(', ')}</td>
                   <td className="px-4 py-2.5">{w.vlan_tag ? `VLAN ${w.vlan_tag} · ${w.vlan_name}` : '—'}</td>
                   <td className="px-4 py-2.5 text-[var(--fg-muted)]">{w.ap_device_names.join(', ') || '—'}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button onClick={() => handleDelete(w.id)} className="p-1.5 rounded hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-400">
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    <button onClick={() => openEdit(w)} className="inline-flex p-1.5 rounded hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit SSID">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button onClick={() => handleDelete(w.id)} className="inline-flex p-1.5 rounded hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-400" title="Delete SSID">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </td>
@@ -112,18 +180,27 @@ export const WirelessPage: React.FC = () => {
         </div>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add Wireless SSID">
+      <Modal open={open} onClose={() => { setOpen(false); setEditing(null); }} title={editing ? `Edit ${editing.ssid}` : 'Add Wireless SSID'}>
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+          {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
           <label className="block">
             <span className="text-[var(--fg-muted)]">SSID Name *</span>
             <input required value={ssid} onChange={(e) => setSsid(e.target.value)} placeholder="CoreNet" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Security</span>
-              <select value={security} onChange={(e) => setSecurity(e.target.value as WirelessSecurity)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
-                {(['WPA3', 'WPA2/WPA3', 'Open', 'Captive Portal'] as WirelessSecurity[]).map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <span className="text-[var(--fg-muted)]">Security (pick or custom)</span>
+              <input
+                required
+                list="wireless-security-options"
+                value={security}
+                onChange={(e) => setSecurity(e.target.value)}
+                placeholder="WPA3, WPA2-Enterprise..."
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+              />
+              <datalist id="wireless-security-options">
+                {PRESET_SECURITY.map((s) => <option key={s} value={s} />)}
+              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Site *</span>
@@ -154,13 +231,39 @@ export const WirelessPage: React.FC = () => {
               {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id} · {v.name}</option>)}
             </select>
           </label>
+          {siteAps.length > 0 && (
+            <div>
+              <span className="text-[var(--fg-muted)]">Broadcasting APs</span>
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {siteAps.map((ap) => (
+                  <button
+                    type="button"
+                    key={ap.id}
+                    onClick={() => toggleAp(ap.id)}
+                    className={`px-2 py-0.5 rounded border text-[11px] ${
+                      apDeviceIds.includes(ap.id)
+                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
+                        : 'bg-[var(--surface-2)] text-[var(--fg-muted)]'
+                    }`}
+                  >
+                    {ap.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <label className="block">
+            <span className="text-[var(--fg-muted)]">Notes</span>
+            <input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+          </label>
           <label className="inline-flex items-center gap-2">
             <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
             <span>Hidden SSID</span>
           </label>
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
-            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Create SSID</button>
+            <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">{editing ? 'Save Changes' : 'Create SSID'}</button>
           </div>
         </form>
       </Modal>

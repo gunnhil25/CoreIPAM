@@ -1,15 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, VPN, VPNProtocol } from '../types';
+import { Device, VPN, VPNPeer, VPNProtocol } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import {
+  CustomFieldEntry,
+  CustomFieldsBadges,
+  CustomFieldsEditor,
+  entriesToRecord,
+  recordToEntries,
+} from '../components/CustomFieldsEditor';
+
+const PRESET_PROTOCOLS = ['WireGuard', 'Tailscale', 'OpenVPN', 'IPsec', 'ZeroTier', 'Cloudflare Tunnel'];
 
 export const VPNsPage: React.FC = () => {
   const [vpns, setVpns] = useState<VPN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<VPN | null>(null);
+  const [error, setError] = useState('');
 
   const [name, setName] = useState('');
   const [protocol, setProtocol] = useState<VPNProtocol>('WireGuard');
@@ -17,6 +28,9 @@ export const VPNsPage: React.FC = () => {
   const [endpoint, setEndpoint] = useState('');
   const [port, setPort] = useState('51820');
   const [gwId, setGwId] = useState('');
+  const [notes, setNotes] = useState('');
+  const [peers, setPeers] = useState<VPNPeer[]>([]);
+  const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
     const [v, d] = await Promise.all([api.get<VPN[]>('/vpns'), api.get<Device[]>('/devices')]);
@@ -28,20 +42,76 @@ export const VPNsPage: React.FC = () => {
     load().catch(() => {});
   }, []);
 
+  const openCreate = () => {
+    setError('');
+    setEditing(null);
+    setName('');
+    setProtocol('WireGuard');
+    setSubnet('');
+    setEndpoint('');
+    setPort('51820');
+    setGwId('');
+    setNotes('');
+    setPeers([]);
+    setCustomFields([]);
+    setOpen(true);
+  };
+
+  const openEdit = (v: VPN) => {
+    setError('');
+    setEditing(v);
+    setName(v.name);
+    setProtocol(v.protocol);
+    setSubnet(v.tunnel_subnet || '');
+    setEndpoint(v.endpoint || '');
+    setPort(v.listen_port ? String(v.listen_port) : '');
+    setGwId(v.gateway_device_id ? String(v.gateway_device_id) : '');
+    setNotes(v.notes || '');
+    setPeers(v.peers ? v.peers.map((p) => ({ ...p })) : []);
+    setCustomFields(recordToEntries(v.custom_fields));
+    setOpen(true);
+  };
+
+  const addPeerRow = () => setPeers((prev) => [...prev, { name: '', tunnel_ip: '', allowed_ips: '' }]);
+  const updatePeer = (idx: number, field: keyof VPNPeer, value: string) =>
+    setPeers((prev) => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)));
+  const removePeer = (idx: number) => setPeers((prev) => prev.filter((_, i) => i !== idx));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.post('/vpns', {
-      name,
-      protocol,
-      tunnel_subnet: subnet || null,
-      endpoint: endpoint || null,
-      listen_port: port ? Number(port) : null,
-      gateway_device_id: gwId ? Number(gwId) : null,
-      peers: [],
-    });
-    setOpen(false);
-    setName(''); setSubnet(''); setEndpoint('');
-    await load();
+    setError('');
+    try {
+      const cleanedPeers = peers
+        .filter((p) => p.name.trim())
+        .map((p) => ({
+          name: p.name.trim(),
+          tunnel_ip: p.tunnel_ip?.trim() || null,
+          public_key: p.public_key?.trim() || null,
+          allowed_ips: p.allowed_ips?.trim() || null,
+          notes: p.notes?.trim() || null,
+        }));
+      const payload = {
+        name,
+        protocol,
+        tunnel_subnet: subnet || null,
+        endpoint: endpoint || null,
+        listen_port: port ? Number(port) : null,
+        gateway_device_id: gwId ? Number(gwId) : null,
+        peers: cleanedPeers,
+        notes: notes || null,
+        custom_fields: entriesToRecord(customFields),
+      };
+      if (editing) {
+        await api.put(`/vpns/${editing.id}`, payload);
+      } else {
+        await api.post('/vpns', payload);
+      }
+      setOpen(false);
+      setEditing(null);
+      await load();
+    } catch (err: any) {
+      setError(err.message);
+    }
   };
 
   const handleDelete = async (id: number) => {
@@ -56,7 +126,7 @@ export const VPNsPage: React.FC = () => {
           <h1 className="text-xl font-semibold tracking-tight">VPNs</h1>
           <p className="text-xs text-[var(--fg-muted)]">WireGuard, Tailscale, OpenVPN, and IPsec tunnels (public keys/notes only)</p>
         </div>
-        <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
+        <button onClick={openCreate} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
           <Plus className="w-3.5 h-3.5" /> Add VPN
         </button>
       </div>
@@ -77,13 +147,20 @@ export const VPNsPage: React.FC = () => {
                     {v.tunnel_subnet || 'No subnet'}{v.endpoint ? ` · ${v.endpoint}` : ''}
                   </div>
                 </div>
-                <button onClick={() => handleDelete(v.id)} className="p-1 text-[var(--fg-muted)] hover:text-rose-400">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => openEdit(v)} className="p-1 text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit VPN">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button onClick={() => handleDelete(v.id)} className="p-1 text-[var(--fg-muted)] hover:text-rose-400" title="Delete VPN">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="text-xs text-[var(--fg-muted)]">
                 Gateway: <span className="text-[var(--fg)]">{v.gateway_device_name || '—'}</span>
               </div>
+              {v.notes && <p className="text-xs text-[var(--fg-muted)]">{v.notes}</p>}
+              <CustomFieldsBadges fields={v.custom_fields} />
               {v.peers.length > 0 && (
                 <div className="border-t pt-2 space-y-1">
                   <div className="text-[11px] font-medium text-[var(--fg-muted)]">Peers ({v.peers.length})</div>
@@ -100,18 +177,27 @@ export const VPNsPage: React.FC = () => {
         </div>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add VPN Tunnel">
+      <Modal open={open} onClose={() => { setOpen(false); setEditing(null); }} title={editing ? `Edit ${editing.name}` : 'Add VPN Tunnel'}>
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+          {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
           <div className="grid grid-cols-2 gap-3">
             <label className="block col-span-2">
               <span className="text-[var(--fg-muted)]">Name *</span>
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Home WireGuard" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Protocol</span>
-              <select value={protocol} onChange={(e) => setProtocol(e.target.value as VPNProtocol)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
-                {(['WireGuard', 'Tailscale', 'OpenVPN', 'IPsec'] as VPNProtocol[]).map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
+              <span className="text-[var(--fg-muted)]">Protocol (pick or custom)</span>
+              <input
+                required
+                list="vpn-protocol-options"
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+                placeholder="WireGuard, Tailscale..."
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+              />
+              <datalist id="vpn-protocol-options">
+                {PRESET_PROTOCOLS.map((p) => <option key={p} value={p} />)}
+              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Gateway Device</span>
@@ -132,10 +218,51 @@ export const VPNsPage: React.FC = () => {
               <span className="text-[var(--fg-muted)]">Endpoint</span>
               <input value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="vpn.example.com:51820" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
+            <label className="block col-span-2">
+              <span className="text-[var(--fg-muted)]">Notes</span>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            </label>
           </div>
+
+          <div className="border-t pt-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--fg-muted)] font-medium">Peers ({peers.length})</span>
+              <button type="button" onClick={addPeerRow} className="inline-flex items-center gap-1 text-indigo-400 hover:underline">
+                <Plus className="w-3 h-3" /> Add Peer
+              </button>
+            </div>
+            {peers.map((p, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                <input
+                  value={p.name}
+                  onChange={(e) => updatePeer(idx, 'name', e.target.value)}
+                  placeholder="Peer name"
+                  className="col-span-4 px-2 py-1.5 rounded border bg-[var(--surface-2)]"
+                />
+                <input
+                  value={p.tunnel_ip || ''}
+                  onChange={(e) => updatePeer(idx, 'tunnel_ip', e.target.value)}
+                  placeholder="10.99.0.2"
+                  className="col-span-3 px-2 py-1.5 rounded border bg-[var(--surface-2)] font-mono"
+                />
+                <input
+                  value={p.allowed_ips || ''}
+                  onChange={(e) => updatePeer(idx, 'allowed_ips', e.target.value)}
+                  placeholder="Allowed IPs"
+                  className="col-span-4 px-2 py-1.5 rounded border bg-[var(--surface-2)] font-mono"
+                />
+                <button type="button" onClick={() => removePeer(idx)} className="col-span-1 p-1 text-[var(--fg-muted)] hover:text-rose-400 flex justify-center">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
+
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
-            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Create VPN</button>
+            <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">{editing ? 'Save Changes' : 'Create VPN'}</button>
           </div>
         </form>
       </Modal>

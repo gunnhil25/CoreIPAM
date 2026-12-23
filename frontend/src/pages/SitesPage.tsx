@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { Site } from '../types';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import {
+  CustomFieldEntry,
+  CustomFieldsBadges,
+  CustomFieldsEditor,
+  entriesToRecord,
+  recordToEntries,
+} from '../components/CustomFieldsEditor';
 
 export const SitesPage: React.FC = () => {
   const [sites, setSites] = useState<Site[]>([]);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Site | null>(null);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
+  const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => setSites(await api.get<Site[]>('/sites'));
 
@@ -19,13 +28,43 @@ export const SitesPage: React.FC = () => {
     load().catch(() => {});
   }, []);
 
+  const openCreate = () => {
+    setError('');
+    setEditing(null);
+    setName('');
+    setLocation('');
+    setDescription('');
+    setCustomFields([]);
+    setOpen(true);
+  };
+
+  const openEdit = (s: Site) => {
+    setError('');
+    setEditing(s);
+    setName(s.name);
+    setLocation(s.location || '');
+    setDescription(s.description || '');
+    setCustomFields(recordToEntries(s.custom_fields));
+    setOpen(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     try {
-      await api.post('/sites', { name, location: location || null, description: description || null });
+      const payload = {
+        name,
+        location: location || null,
+        description: description || null,
+        custom_fields: entriesToRecord(customFields),
+      };
+      if (editing) {
+        await api.put(`/sites/${editing.id}`, payload);
+      } else {
+        await api.post('/sites', payload);
+      }
       setOpen(false);
-      setName(''); setLocation(''); setDescription('');
+      setEditing(null);
       await load();
     } catch (err: any) {
       setError(err.message);
@@ -45,7 +84,7 @@ export const SitesPage: React.FC = () => {
           <h1 className="text-xl font-semibold tracking-tight">Sites</h1>
           <p className="text-xs text-[var(--fg-muted)]">Physical locations or cloud regions</p>
         </div>
-        <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
+        <button onClick={openCreate} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
           <Plus className="w-3.5 h-3.5" /> Add Site
         </button>
       </div>
@@ -61,11 +100,17 @@ export const SitesPage: React.FC = () => {
                   <h3 className="text-sm font-semibold">{s.name}</h3>
                   <p className="text-xs text-[var(--fg-muted)] mt-0.5">{s.location || 'No location'}</p>
                 </div>
-                <button onClick={() => handleDelete(s.id)} className="p-1 text-[var(--fg-muted)] hover:text-rose-400">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => openEdit(s)} className="p-1 text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit Site">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button onClick={() => handleDelete(s.id)} className="p-1 text-[var(--fg-muted)] hover:text-rose-400" title="Delete Site">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               {s.description && <p className="text-xs text-[var(--fg-muted)] mt-2">{s.description}</p>}
+              <CustomFieldsBadges fields={s.custom_fields} />
               <div className="grid grid-cols-4 gap-2 mt-4 pt-3 border-t text-center text-[11px]">
                 <div><div className="font-semibold font-mono">{s.rack_count}</div><div className="text-[var(--fg-muted)]">Racks</div></div>
                 <div><div className="font-semibold font-mono">{s.vlan_count}</div><div className="text-[var(--fg-muted)]">VLANs</div></div>
@@ -77,7 +122,7 @@ export const SitesPage: React.FC = () => {
         </div>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add Site">
+      <Modal open={open} onClose={() => { setOpen(false); setEditing(null); }} title={editing ? `Edit ${editing.name}` : 'Add Site'}>
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
           <label className="block">
@@ -92,9 +137,10 @@ export const SitesPage: React.FC = () => {
             <span className="text-[var(--fg-muted)]">Description</span>
             <input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
           </label>
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-lg border">Cancel</button>
-            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Create Site</button>
+            <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border">Cancel</button>
+            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">{editing ? 'Save Changes' : 'Create Site'}</button>
           </div>
         </form>
       </Modal>

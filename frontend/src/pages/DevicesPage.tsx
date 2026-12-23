@@ -5,8 +5,17 @@ import { Device, DeviceRole, Rack, Site } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import {
+  CustomFieldEntry,
+  CustomFieldsBadges,
+  CustomFieldsEditor,
+  entriesToRecord,
+  recordToEntries,
+} from '../components/CustomFieldsEditor';
 
-const ROLES: DeviceRole[] = ['router', 'switch', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'other'];
+const PRESET_ROLES: DeviceRole[] = [
+  'router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other',
+];
 
 function shortUrlLabel(url: string): string {
   return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -33,6 +42,7 @@ export const DevicesPage: React.FC = () => {
   const [model, setModel] = useState('');
   const [mgmtUrl, setMgmtUrl] = useState('');
   const [notes, setNotes] = useState('');
+  const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
     const [d, s, r] = await Promise.all([
@@ -64,6 +74,7 @@ export const DevicesPage: React.FC = () => {
     setModel('');
     setMgmtUrl('');
     setNotes('');
+    setCustomFields([]);
     setOpen(true);
   };
 
@@ -81,6 +92,7 @@ export const DevicesPage: React.FC = () => {
     setModel(d.model || '');
     setMgmtUrl(d.management_url || '');
     setNotes(d.notes || '');
+    setCustomFields(recordToEntries(d.custom_fields));
     setOpen(true);
   };
 
@@ -100,6 +112,7 @@ export const DevicesPage: React.FC = () => {
         model: model || null,
         management_url: mgmtUrl || null,
         notes: notes || null,
+        custom_fields: entriesToRecord(customFields),
       };
       if (editing) {
         await api.put(`/devices/${editing.id}`, payload);
@@ -119,6 +132,8 @@ export const DevicesPage: React.FC = () => {
     await api.del(`/devices/${id}`);
     await load();
   };
+
+  const availableRoles = Array.from(new Set([...PRESET_ROLES, ...devices.map((d) => d.role)]));
 
   const filtered = devices.filter(
     (d) =>
@@ -157,7 +172,7 @@ export const DevicesPage: React.FC = () => {
           className="px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none"
         >
           <option value="">All roles</option>
-          {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+          {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
       </div>
 
@@ -181,7 +196,10 @@ export const DevicesPage: React.FC = () => {
             <tbody className="divide-y">
               {filtered.map((d) => (
                 <tr key={d.id} className="hover:bg-[var(--surface-2)]/40">
-                  <td className="px-4 py-2.5 font-medium">{d.name}</td>
+                  <td className="px-4 py-2.5 font-medium">
+                    <div>{d.name}</div>
+                    <CustomFieldsBadges fields={d.custom_fields} />
+                  </td>
                   <td className="px-4 py-2.5"><Badge label={d.role} tone="static" /></td>
                   <td className="px-4 py-2.5 font-mono">{d.primary_ip_address || '—'}</td>
                   <td className="px-4 py-2.5">
@@ -236,10 +254,18 @@ export const DevicesPage: React.FC = () => {
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="pve-02" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Role</span>
-              <select value={role} onChange={(e) => setRole(e.target.value as DeviceRole)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]">
-                {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
+              <span className="text-[var(--fg-muted)]">Role (pick or type custom) *</span>
+              <input
+                required
+                list="device-role-options"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="server, switch, pdu..."
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+              />
+              <datalist id="device-role-options">
+                {availableRoles.map((r) => <option key={r} value={r} />)}
+              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Site *</span>
@@ -262,13 +288,13 @@ export const DevicesPage: React.FC = () => {
               </select>
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-[var(--fg-muted)]">U Pos</span>
-                <input type="number" min={1} value={rackUPos} onChange={(e) => setRackUPos(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+              <label className="block" title="Bottom rack unit slot where this device starts (1 = bottom of rack)">
+                <span className="text-[var(--fg-muted)]">Rack U Position</span>
+                <input type="number" min={1} value={rackUPos} onChange={(e) => setRackUPos(e.target.value)} placeholder="e.g. 5" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
               </label>
-              <label className="block">
-                <span className="text-[var(--fg-muted)]">U Height</span>
-                <input type="number" min={1} value={rackUHeight} onChange={(e) => setRackUHeight(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+              <label className="block" title="Number of rack units (U) the device occupies">
+                <span className="text-[var(--fg-muted)]">Height (U)</span>
+                <input type="number" min={1} value={rackUHeight} onChange={(e) => setRackUHeight(e.target.value)} placeholder="1" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
               </label>
             </div>
             <label className="block">
@@ -288,6 +314,7 @@ export const DevicesPage: React.FC = () => {
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
           </div>
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]">Cancel</button>
             <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600">{editing ? 'Save Changes' : 'Create Device'}</button>
