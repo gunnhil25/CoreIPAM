@@ -3,6 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { AnnotationKind, DeviceRole, LinkType, Site, TopologyMode, TopologyView, VLAN } from '../../types';
 import { Modal } from '../Modal';
+import { CreatableSelect } from '../CreatableSelect';
 
 const DEVICE_ROLES: DeviceRole[] = ['router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other'];
 const LINK_TYPES: LinkType[] = ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual', 'lag', 'other'];
@@ -57,11 +58,14 @@ export const ConnectLinkModal: React.FC<{
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
-            <span className="text-[var(--fg-muted)]">Link Type (pick or custom)</span>
-            <input required list="canvas-link-types" value={linkType} onChange={(e) => setLinkType(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
-            <datalist id="canvas-link-types">
-              {LINK_TYPES.map((t) => <option key={t} value={t} />)}
-            </datalist>
+            <span className="text-[var(--fg-muted)]">Link Type</span>
+            <CreatableSelect
+              required
+              value={linkType}
+              onChange={setLinkType}
+              options={LINK_TYPES}
+              placeholder="e.g. dac, sfp+..."
+            />
           </label>
           <label className="block">
             <span className="text-[var(--fg-muted)]">Speed</span>
@@ -146,11 +150,14 @@ export const QuickAddDeviceModal: React.FC<{
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="core-sw-02" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
           </label>
           <label className="block">
-            <span className="text-[var(--fg-muted)]">Role (pick or custom)</span>
-            <input required list="canvas-device-roles" value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
-            <datalist id="canvas-device-roles">
-              {DEVICE_ROLES.map((r) => <option key={r} value={r} />)}
-            </datalist>
+            <span className="text-[var(--fg-muted)]">Role</span>
+            <CreatableSelect
+              required
+              value={role}
+              onChange={setRole}
+              options={DEVICE_ROLES}
+              placeholder="e.g. firewall, pdu..."
+            />
           </label>
           <label className="block">
             <span className="text-[var(--fg-muted)]">Site *</span>

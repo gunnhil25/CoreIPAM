@@ -6,6 +6,7 @@ import { DeviceRole, LinkType, VLAN } from '../../types';
 import { SlideDrawer } from '../SlideDrawer';
 import { Badge } from '../Badge';
 import { CustomFieldsBadges } from '../CustomFieldsEditor';
+import { CreatableSelect } from '../CreatableSelect';
 
 interface CanvasInspectorProps {
   selectedNode: Node | null;
@@ -275,11 +276,14 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               <input required value={devName} onChange={(e) => setDevName(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Role (pick or custom)</span>
-              <input required list="inspector-device-roles" value={devRole} onChange={(e) => setDevRole(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
-              <datalist id="inspector-device-roles">
-                {DEVICE_ROLES.map((r) => <option key={r} value={r} />)}
-              </datalist>
+              <span className="text-[var(--fg-muted)]">Role</span>
+              <CreatableSelect
+                required
+                value={devRole}
+                onChange={setDevRole}
+                options={DEVICE_ROLES}
+                placeholder="e.g. firewall, pdu..."
+              />
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Management URL</span>
@@ -388,11 +392,14 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
           <form onSubmit={handleSaveLink} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="text-[var(--fg-muted)]">Type (pick or custom)</span>
-                <input required list="inspector-link-types" value={linkType} onChange={(e) => setLinkType(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
-                <datalist id="inspector-link-types">
-                  {LINK_TYPES.map((t) => <option key={t} value={t} />)}
-                </datalist>
+                <span className="text-[var(--fg-muted)]">Type</span>
+                <CreatableSelect
+                  required
+                  value={linkType}
+                  onChange={setLinkType}
+                  options={LINK_TYPES}
+                  placeholder="e.g. dac, sfp+..."
+                />
               </label>
               <label className="block">
                 <span className="text-[var(--fg-muted)]">Speed</span>

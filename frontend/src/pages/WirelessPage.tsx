@@ -5,6 +5,7 @@ import { Device, Site, VLAN, WirelessSecurity, WirelessSSID } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { CreatableSelect } from '../components/CreatableSelect';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -189,18 +190,14 @@ export const WirelessPage: React.FC = () => {
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Security (pick or custom)</span>
-              <input
+              <span className="text-[var(--fg-muted)]">Security</span>
+              <CreatableSelect
                 required
-                list="wireless-security-options"
                 value={security}
-                onChange={(e) => setSecurity(e.target.value)}
-                placeholder="WPA3, WPA2-Enterprise..."
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+                onChange={setSecurity}
+                options={PRESET_SECURITY}
+                placeholder="e.g. WPA3-Enterprise..."
               />
-              <datalist id="wireless-security-options">
-                {PRESET_SECURITY.map((s) => <option key={s} value={s} />)}
-              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Site *</span>

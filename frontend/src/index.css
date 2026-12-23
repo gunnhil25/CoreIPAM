@@ -2,6 +2,7 @@
 @import "@xyflow/react/dist/style.css";
 
 :root {
+  color-scheme: light;
   --bg: #f8fafc;
   --surface: #ffffff;
   --surface-2: #f1f5f9;
@@ -13,6 +14,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg: #0b0d12;
   --surface: #121620;
   --surface-2: #191f2d;
@@ -25,6 +27,21 @@
 
 * {
   border-color: var(--border);
+}
+
+select {
+  color: var(--fg);
+  outline: none;
+  cursor: pointer;
+}
+
+select:focus {
+  border-color: var(--accent);
+}
+
+select option {
+  background-color: var(--surface);
+  color: var(--fg);
 }
 
 body {

@@ -5,6 +5,7 @@ import { Device, Link as NetLink, LinkType, VLAN } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { CreatableSelect } from '../components/CreatableSelect';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -208,18 +209,14 @@ export const LinksPage: React.FC = () => {
               <input value={dstIf} onChange={(e) => setDstIf(e.target.value)} placeholder="eth0" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Link Type (pick or custom)</span>
-              <input
+              <span className="text-[var(--fg-muted)]">Link Type</span>
+              <CreatableSelect
                 required
-                list="link-type-options"
                 value={linkType}
-                onChange={(e) => setLinkType(e.target.value)}
-                placeholder="ethernet, fiber, dac..."
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+                onChange={setLinkType}
+                options={PRESET_LINK_TYPES}
+                placeholder="e.g. dac, sfp+, moca..."
               />
-              <datalist id="link-type-options">
-                {PRESET_LINK_TYPES.map((t) => <option key={t} value={t} />)}
-              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Speed</span>

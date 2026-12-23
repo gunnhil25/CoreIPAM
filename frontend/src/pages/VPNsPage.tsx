@@ -5,6 +5,7 @@ import { Device, VPN, VPNPeer, VPNProtocol } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { CreatableSelect } from '../components/CreatableSelect';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -186,18 +187,14 @@ export const VPNsPage: React.FC = () => {
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Home WireGuard" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Protocol (pick or custom)</span>
-              <input
+              <span className="text-[var(--fg-muted)]">Protocol</span>
+              <CreatableSelect
                 required
-                list="vpn-protocol-options"
                 value={protocol}
-                onChange={(e) => setProtocol(e.target.value)}
-                placeholder="WireGuard, Tailscale..."
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+                onChange={setProtocol}
+                options={PRESET_PROTOCOLS}
+                placeholder="e.g. ZeroTier, Nebula..."
               />
-              <datalist id="vpn-protocol-options">
-                {PRESET_PROTOCOLS.map((p) => <option key={p} value={p} />)}
-              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Gateway Device</span>
