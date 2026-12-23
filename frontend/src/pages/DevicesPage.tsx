@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Cpu, ExternalLink, Layers, List, Pencil, Plus, Server, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { Device, DeviceRole, Rack, Site } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { CreatableSelect } from '../components/CreatableSelect';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -14,8 +15,14 @@ import {
 } from '../components/CustomFieldsEditor';
 
 const PRESET_ROLES: DeviceRole[] = [
-  'router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other',
+  'router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'container', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other',
 ];
+
+const VIRTUAL_ROLES = new Set(['vm', 'lxc', 'container', 'docker', 'pod', 'k8s', 'kubernetes', 'virtual', 'jail']);
+
+function isVirtualDevice(d: Device): boolean {
+  return VIRTUAL_ROLES.has(d.role.toLowerCase()) || Boolean(d.parent_device_id);
+}
 
 function shortUrlLabel(url: string): string {
   return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -27,6 +34,7 @@ export const DevicesPage: React.FC = () => {
   const [racks, setRacks] = useState<Rack[]>([]);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [viewMode, setViewMode] = useState<'grouped' | 'unified'>('grouped');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Device | null>(null);
   const [error, setError] = useState('');
@@ -144,12 +152,123 @@ export const DevicesPage: React.FC = () => {
         (d.management_url || '').toLowerCase().includes(search.toLowerCase()))
   );
 
+  const physicalDevices = filtered.filter((d) => !isVirtualDevice(d));
+  const virtualDevices = filtered.filter((d) => isVirtualDevice(d));
+
+  const renderDeviceTable = (rows: Device[], variant: 'all' | 'physical' | 'virtual') => (
+    <div className="rounded-xl border bg-[var(--surface)] overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead className="border-b bg-[var(--surface-2)]/60 text-[var(--fg-muted)]">
+          <tr>
+            <th className="px-4 py-2.5 font-medium">Name</th>
+            <th className="px-4 py-2.5 font-medium">Role</th>
+            <th className="px-4 py-2.5 font-medium">Primary IP</th>
+            <th className="px-4 py-2.5 font-medium">Access Link</th>
+            {variant !== 'virtual' && <th className="px-4 py-2.5 font-medium">Site / Rack</th>}
+            {variant !== 'virtual' && <th className="px-4 py-2.5 font-medium">Hardware</th>}
+            {variant !== 'physical' && <th className="px-4 py-2.5 font-medium">Host / Parent</th>}
+            {variant === 'virtual' && <th className="px-4 py-2.5 font-medium">Site</th>}
+            <th className="px-4 py-2.5 font-medium text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {rows.map((d) => {
+            const virtual = isVirtualDevice(d);
+            return (
+              <tr
+                key={d.id}
+                className={`hover:bg-[var(--surface-2)]/40 ${
+                  virtual ? 'border-l-2 border-l-cyan-500/60' : 'border-l-2 border-l-indigo-500/50'
+                }`}
+              >
+                <td className="px-4 py-2.5 font-medium">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-5 h-5 rounded flex items-center justify-center shrink-0 ${
+                        virtual
+                          ? 'border border-dashed border-cyan-500/60 bg-cyan-500/10 text-cyan-400'
+                          : 'border border-indigo-500/30 bg-indigo-500/10 text-indigo-400'
+                      }`}
+                      title={virtual ? 'Virtual / Logical' : 'Physical Hardware'}
+                    >
+                      {virtual ? <Cpu className="w-3 h-3" /> : <Server className="w-3 h-3" />}
+                    </span>
+                    <span>{d.name}</span>
+                    {variant === 'all' && (
+                      <span
+                        className={`text-[9px] font-medium px-1.5 py-0.5 rounded ${
+                          virtual
+                            ? 'border border-dashed border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                            : 'bg-indigo-500/10 text-indigo-300'
+                        }`}
+                      >
+                        {virtual ? 'Virtual' : 'Physical'}
+                      </span>
+                    )}
+                  </div>
+                  <CustomFieldsBadges fields={d.custom_fields} />
+                </td>
+                <td className="px-4 py-2.5">
+                  <Badge label={d.role} tone={virtual ? 'dhcp' : 'static'} />
+                </td>
+                <td className="px-4 py-2.5 font-mono">{d.primary_ip_address || '—'}</td>
+                <td className="px-4 py-2.5">
+                  {d.management_url ? (
+                    <a
+                      href={d.management_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 font-mono text-[11px] max-w-[200px]"
+                      title={d.management_url}
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{shortUrlLabel(d.management_url)}</span>
+                    </a>
+                  ) : (
+                    <span className="text-[var(--fg-muted)]">—</span>
+                  )}
+                </td>
+                {variant !== 'virtual' && (
+                  <td className="px-4 py-2.5">
+                    {d.site_name}
+                    {d.rack_name && (
+                      <div className="text-[11px] text-[var(--fg-muted)]">
+                        {d.rack_name}{d.rack_u_position ? ` · U${d.rack_u_position}` : ''}
+                      </div>
+                    )}
+                  </td>
+                )}
+                {variant !== 'virtual' && (
+                  <td className="px-4 py-2.5 text-[var(--fg-muted)]">
+                    {[d.manufacturer, d.model].filter(Boolean).join(' ') || '—'}
+                  </td>
+                )}
+                {variant !== 'physical' && (
+                  <td className="px-4 py-2.5 text-[var(--fg-muted)]">{d.parent_device_name || '—'}</td>
+                )}
+                {variant === 'virtual' && <td className="px-4 py-2.5 text-[var(--fg-muted)]">{d.site_name}</td>}
+                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                  <button onClick={() => openEdit(d)} className="inline-flex p-1.5 rounded hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit device">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button onClick={() => handleDelete(d.id)} className="inline-flex p-1.5 rounded hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-400" title="Delete device">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Devices &amp; Hardware</h1>
-          <p className="text-xs text-[var(--fg-muted)]">Physical hardware, hypervisors, VMs, LXCs, and IoT nodes with direct WebGUI links</p>
+          <p className="text-xs text-[var(--fg-muted)]">Physical hardware, hypervisors, VMs, LXCs, and containers with direct WebGUI links</p>
         </div>
         <button
           onClick={openCreate}
@@ -159,89 +278,87 @@ export const DevicesPage: React.FC = () => {
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search devices or URLs..."
-          className="w-full sm:w-64 px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none focus:border-indigo-500"
-        />
-        <select
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none"
-        >
-          <option value="">All roles</option>
-          {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
-        </select>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search devices or URLs..."
+            className="w-full sm:w-64 px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none focus:border-indigo-500"
+          />
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value)}
+            className="px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none"
+          >
+            <option value="">All roles</option>
+            {availableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </div>
+
+        <div className="inline-flex rounded-lg border bg-[var(--surface)] p-0.5 text-xs">
+          <button
+            onClick={() => setViewMode('grouped')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+              viewMode === 'grouped' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" /> Grouped
+          </button>
+          <button
+            onClick={() => setViewMode('unified')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+              viewMode === 'unified' ? 'bg-indigo-500 text-white' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" /> All in One
+          </button>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="No devices" description="Add routers, switches, servers, VMs, or LXCs to populate your topology." />
+        <EmptyState title="No devices" description="Add routers, switches, servers, VMs, LXCs, or containers to populate your inventory." />
+      ) : viewMode === 'unified' ? (
+        renderDeviceTable(filtered, 'all')
       ) : (
-        <div className="rounded-xl border bg-[var(--surface)] overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b bg-[var(--surface-2)]/60 text-[var(--fg-muted)]">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Name</th>
-                <th className="px-4 py-2.5 font-medium">Role</th>
-                <th className="px-4 py-2.5 font-medium">Primary IP</th>
-                <th className="px-4 py-2.5 font-medium">Access Link</th>
-                <th className="px-4 py-2.5 font-medium">Site / Rack</th>
-                <th className="px-4 py-2.5 font-medium">Hardware</th>
-                <th className="px-4 py-2.5 font-medium">Host / Parent</th>
-                <th className="px-4 py-2.5 font-medium text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {filtered.map((d) => (
-                <tr key={d.id} className="hover:bg-[var(--surface-2)]/40">
-                  <td className="px-4 py-2.5 font-medium">
-                    <div>{d.name}</div>
-                    <CustomFieldsBadges fields={d.custom_fields} />
-                  </td>
-                  <td className="px-4 py-2.5"><Badge label={d.role} tone="static" /></td>
-                  <td className="px-4 py-2.5 font-mono">{d.primary_ip_address || '—'}</td>
-                  <td className="px-4 py-2.5">
-                    {d.management_url ? (
-                      <a
-                        href={d.management_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 font-mono text-[11px] max-w-[200px]"
-                        title={d.management_url}
-                      >
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{shortUrlLabel(d.management_url)}</span>
-                      </a>
-                    ) : (
-                      <span className="text-[var(--fg-muted)]">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    {d.site_name}
-                    {d.rack_name && (
-                      <div className="text-[11px] text-[var(--fg-muted)]">
-                        {d.rack_name}{d.rack_u_position ? ` · U${d.rack_u_position}` : ''}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-[var(--fg-muted)]">
-                    {[d.manufacturer, d.model].filter(Boolean).join(' ') || '—'}
-                  </td>
-                  <td className="px-4 py-2.5 text-[var(--fg-muted)]">{d.parent_device_name || '—'}</td>
-                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                    <button onClick={() => openEdit(d)} className="inline-flex p-1.5 rounded hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit device">
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button onClick={() => handleDelete(d.id)} className="inline-flex p-1.5 rounded hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-400" title="Delete device">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-5">
+          <section className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+                <Server className="w-3.5 h-3.5" />
+              </span>
+              <h2 className="text-sm font-semibold">Physical Hardware</h2>
+              <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--fg-muted)]">
+                {physicalDevices.length}
+              </span>
+            </div>
+            {physicalDevices.length === 0 ? (
+              <div className="rounded-xl border border-dashed bg-[var(--surface)]/50 p-4 text-xs text-[var(--fg-muted)]">
+                No physical devices match the current filter.
+              </div>
+            ) : (
+              renderDeviceTable(physicalDevices, 'physical')
+            )}
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md border border-dashed border-cyan-500/60 bg-cyan-500/10 text-cyan-400">
+                <Cpu className="w-3.5 h-3.5" />
+              </span>
+              <h2 className="text-sm font-semibold">Virtual &amp; Logical (VMs, LXCs, Containers)</h2>
+              <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--fg-muted)]">
+                {virtualDevices.length}
+              </span>
+            </div>
+            {virtualDevices.length === 0 ? (
+              <div className="rounded-xl border border-dashed bg-[var(--surface)]/50 p-4 text-xs text-[var(--fg-muted)]">
+                No VMs, LXCs, or containers match the current filter.
+              </div>
+            ) : (
+              renderDeviceTable(virtualDevices, 'virtual')
+            )}
+          </section>
         </div>
       )}
 
@@ -254,18 +371,14 @@ export const DevicesPage: React.FC = () => {
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="pve-02" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
             </label>
             <label className="block">
-              <span className="text-[var(--fg-muted)]">Role (pick or type custom) *</span>
-              <input
+              <span className="text-[var(--fg-muted)]">Role</span>
+              <CreatableSelect
                 required
-                list="device-role-options"
                 value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="server, switch, pdu..."
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]"
+                onChange={setRole}
+                options={availableRoles}
+                placeholder="e.g. firewall, ups, pdu..."
               />
-              <datalist id="device-role-options">
-                {availableRoles.map((r) => <option key={r} value={r} />)}
-              </datalist>
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Site *</span>

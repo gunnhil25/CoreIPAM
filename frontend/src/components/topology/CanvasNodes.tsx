@@ -22,8 +22,11 @@ export const ROLE_ICON: Record<string, React.FC<{ className?: string }>> = {
   workstation: Monitor,
   vm: Cpu,
   lxc: Cpu,
+  container: Box,
   iot: Box,
 };
+
+const VIRTUAL_ROLES = new Set(['vm', 'lxc', 'container', 'docker', 'pod', 'k8s', 'kubernetes', 'virtual', 'jail']);
 
 const ROLE_ACCENT: Record<string, string> = {
   router: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
@@ -31,16 +34,18 @@ const ROLE_ACCENT: Record<string, string> = {
   ap: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
   server: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
   nas: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-  vm: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
-  lxc: 'bg-teal-500/15 text-teal-400 border-teal-500/30',
+  vm: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed',
+  lxc: 'bg-teal-500/15 text-teal-400 border-teal-500/40 border-dashed',
+  container: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed',
   iot: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
   workstation: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
 };
 
 export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
   const role = String(data.role || 'server');
-  const Icon = ROLE_ICON[role] || Server;
-  const accent = ROLE_ACCENT[role] || 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30';
+  const isVirtual = VIRTUAL_ROLES.has(role.toLowerCase()) || Boolean(data.parent_device_id);
+  const Icon = ROLE_ICON[role.toLowerCase()] || (isVirtual ? Cpu : Server);
+  const accent = ROLE_ACCENT[role.toLowerCase()] || (isVirtual ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed' : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30');
   const ipVersions = Array.isArray(data.ip_versions) ? (data.ip_versions as number[]) : [];
   const vlans = Array.isArray(data.vlans) ? (data.vlans as Array<{ id: number; vlan_id: number; color: string }>) : [];
   const dimmed = Boolean(data._dimmed);
@@ -48,7 +53,7 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
 
   return (
     <div
-      className={`min-w-[196px] max-w-[230px] rounded-xl border bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
+      className={`min-w-[196px] max-w-[230px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
         selected || highlighted
           ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-indigo-500/20'
           : 'hover:border-indigo-500/70'
