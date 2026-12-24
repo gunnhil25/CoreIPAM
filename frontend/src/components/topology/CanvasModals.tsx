@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
-import { AnnotationKind, DeviceRole, DeviceRoleOption, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
+import { AnnotationKind, DeviceRole, DeviceRoleOption, LineStyle, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
 import { Modal } from '../Modal';
 import { CreatableSelect } from '../CreatableSelect';
 import { CARD_COLOR_SWATCHES } from './CanvasNodes';
@@ -9,6 +9,36 @@ import { CARD_COLOR_SWATCHES } from './CanvasNodes';
 const DEVICE_ROLES: DeviceRole[] = ['router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other'];
 const LINK_TYPES: LinkType[] = ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual', 'lag', 'other'];
 const SWATCHES = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+
+export const LINE_STYLE_DASHARRAY: Record<LineStyle, string | undefined> = {
+  solid: undefined,
+  dashed: '6 4',
+  dotted: '2 5',
+  'long-dash': '12 6',
+};
+
+export const DEFAULT_LINK_STYLES: Record<string, { color: string; line_style: LineStyle }> = {
+  ethernet: { color: '#eab308', line_style: 'solid' },
+  fiber: { color: '#06b6d4', line_style: 'solid' },
+  dac: { color: '#ef4444', line_style: 'solid' },
+  wireless: { color: '#3b82f6', line_style: 'dotted' },
+  vpn: { color: '#f59e0b', line_style: 'dashed' },
+  virtual: { color: '#10b981', line_style: 'dashed' },
+  lag: { color: '#8b5cf6', line_style: 'solid' },
+  other: { color: '#94a3b8', line_style: 'solid' },
+};
+
+export function resolveLinkVisual(
+  linkType: string,
+  options: OptionItem[]
+): { color: string; lineStyle: LineStyle; dasharray: string | undefined } {
+  const key = linkType.trim().toLowerCase();
+  const opt = options.find((o) => o.name.trim().toLowerCase() === key);
+  const fallback = DEFAULT_LINK_STYLES[key] || { color: '#6366f1', line_style: 'solid' as LineStyle };
+  const color = opt?.color || fallback.color;
+  const lineStyle: LineStyle = (opt?.line_style as LineStyle) || fallback.line_style;
+  return { color, lineStyle, dasharray: LINE_STYLE_DASHARRAY[lineStyle] };
+}
 
 export const ConnectLinkModal: React.FC<{
   open: boolean;
@@ -379,6 +409,148 @@ export const SaveViewModal: React.FC<{
               ))}
             </div>
           )}
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+export const LinkStylesModal: React.FC<{
+  open: boolean;
+  options: OptionItem[];
+  canEdit: boolean;
+  onChanged: () => Promise<void>;
+  onClose: () => void;
+}> = ({ open, options, canEdit, onChanged, onClose }) => {
+  const [newName, setNewName] = useState('');
+  const [newColor, setNewColor] = useState('#6366f1');
+  const [newStyle, setNewStyle] = useState<LineStyle>('solid');
+  const [error, setError] = useState('');
+
+  const handleUpdate = async (opt: OptionItem, patch: { color?: string; line_style?: LineStyle }) => {
+    if (!canEdit) return;
+    setError('');
+    try {
+      await api.put(`/options/${opt.id}`, patch);
+      await onChanged();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !newName.trim()) return;
+    setError('');
+    try {
+      await api.post('/options', {
+        category: 'link_type',
+        name: newName.trim(),
+        color: newColor,
+        line_style: newStyle,
+      });
+      setNewName('');
+      await onChanged();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Link Line Styles">
+      <div className="space-y-3 text-xs">
+        <p className="text-[var(--fg-muted)]">
+          Customize the color and line pattern for each connection type on the topology canvas.
+        </p>
+        {error && (
+          <div className="p-2 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">
+            {error}
+          </div>
+        )}
+
+        {canEdit && (
+          <form onSubmit={handleAdd} className="flex flex-wrap items-center gap-2 pb-2 border-b">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="New type (e.g. sfp28, coax)..."
+              className="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] outline-none focus:border-indigo-500"
+            />
+            <input
+              type="color"
+              value={newColor}
+              onChange={(e) => setNewColor(e.target.value)}
+              className="h-8 w-9 rounded border bg-transparent cursor-pointer shrink-0"
+              title="Line color"
+            />
+            <select
+              value={newStyle}
+              onChange={(e) => setNewStyle(e.target.value as LineStyle)}
+              className="px-2 py-1.5 rounded-lg border bg-[var(--surface-2)]"
+            >
+              <option value="solid">Solid</option>
+              <option value="dashed">Dashed</option>
+              <option value="dotted">Dotted</option>
+              <option value="long-dash">Long Dash</option>
+            </select>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-medium shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+          </form>
+        )}
+
+        <div className="max-h-72 overflow-y-auto divide-y rounded-lg border bg-[var(--surface-2)]/40">
+          {options.map((opt) => {
+            const vis = resolveLinkVisual(opt.name, options);
+            return (
+              <div key={opt.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <svg width="46" height="16" viewBox="0 0 46 16" className="shrink-0">
+                    <path
+                      d="M 2 12 C 15 12, 31 4, 44 4"
+                      fill="none"
+                      stroke={vis.color}
+                      strokeWidth="2.4"
+                      strokeDasharray={vis.dasharray}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span className="font-mono font-medium truncate">{opt.name}</span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="color"
+                    disabled={!canEdit}
+                    value={vis.color}
+                    onChange={(e) => handleUpdate(opt, { color: e.target.value, line_style: vis.lineStyle })}
+                    className="h-6 w-8 rounded border bg-transparent cursor-pointer disabled:opacity-50"
+                    title={`Color for ${opt.name}`}
+                  />
+                  <select
+                    disabled={!canEdit}
+                    value={vis.lineStyle}
+                    onChange={(e) => handleUpdate(opt, { color: vis.color, line_style: e.target.value as LineStyle })}
+                    className="px-2 py-1 rounded border bg-[var(--surface)] text-[11px] disabled:opacity-50"
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                    <option value="long-dash">Long Dash</option>
+                  </select>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex justify-end pt-1">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]">
+            Done
+          </button>
         </div>
       </div>
     </Modal>

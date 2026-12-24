@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   Connection,
+  ConnectionLineType,
   ConnectionMode,
   Controls,
   Edge,
@@ -32,6 +33,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
   SquareDashed,
   StickyNote,
   Wand2,
@@ -42,6 +44,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   AnnotationKind,
   LayoutDirection,
+  OptionItem,
   Site,
   TopologyAnnotation,
   TopologyMode,
@@ -54,35 +57,29 @@ import { CanvasInspector } from '../components/topology/CanvasInspector';
 import {
   AddAnnotationModal,
   ConnectLinkModal,
+  LinkStylesModal,
   QuickAddDeviceModal,
+  resolveLinkVisual,
   SaveViewModal,
 } from '../components/topology/CanvasModals';
 
 const elk = new ELK();
 
-function styleEdge(e: Edge, showLabels: boolean, layoutDir: LayoutDirection, canEdit: boolean): Edge {
+function styleEdge(
+  e: Edge,
+  showLabels: boolean,
+  layoutDir: LayoutDirection,
+  canEdit: boolean,
+  linkTypeOptions: OptionItem[]
+): Edge {
   const linkType = String(e.data?.link_type || 'ethernet');
   const speed = String(e.data?.speed || '').toUpperCase();
   const isHighSpeed = speed.includes('10G') || speed.includes('25G') || speed.includes('40G') || speed.includes('100G');
 
-  let stroke = '#6366f1';
-  let strokeWidth = isHighSpeed ? 2.8 : 1.7;
-  let strokeDasharray: string | undefined;
-
-  if (linkType === 'fiber') {
-    stroke = '#06b6d4';
-    strokeWidth = isHighSpeed ? 3 : 2.2;
-  } else if (linkType === 'wireless') {
-    stroke = '#a855f7';
-    strokeDasharray = '5 4';
-  } else if (linkType === 'vpn') {
-    stroke = '#f59e0b';
-    strokeWidth = 2.2;
-    strokeDasharray = '6 4';
-  } else if (linkType === 'virtual') {
-    stroke = '#10b981';
-    strokeDasharray = '4 4';
-  }
+  const vis = resolveLinkVisual(linkType, linkTypeOptions);
+  const stroke = vis.color;
+  const strokeDasharray = vis.dasharray;
+  const strokeWidth = isHighSpeed ? 2.8 : vis.lineStyle === 'dotted' ? 2.2 : 2;
 
   const isLeafTarget = e.data?.kind === 'wireless' || e.data?.kind === 'vpn';
   const defaultSourceHandle = layoutDir === 'RIGHT' ? 'right' : 'bottom';
@@ -90,11 +87,17 @@ function styleEdge(e: Edge, showLabels: boolean, layoutDir: LayoutDirection, can
 
   return {
     ...e,
+    type: 'default',
     sourceHandle: e.sourceHandle ?? defaultSourceHandle,
     targetHandle: e.targetHandle ?? defaultTargetHandle,
     reconnectable: e.data?.kind === 'link' && canEdit,
     label: showLabels ? e.label : undefined,
-    style: { stroke, strokeWidth, ...(strokeDasharray ? { strokeDasharray } : {}) },
+    style: {
+      stroke,
+      strokeWidth,
+      strokeLinecap: 'round',
+      ...(strokeDasharray ? { strokeDasharray } : {}),
+    },
     labelStyle: { fill: 'var(--fg)', fontSize: 10, fontWeight: 500 },
     labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.92 },
     labelBgPadding: [5, 3] as [number, number],
@@ -224,6 +227,7 @@ const TopologyCanvasInner: React.FC = () => {
   const [sites, setSites] = useState<Site[]>([]);
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [views, setViews] = useState<TopologyView[]>([]);
+  const [linkTypeOptions, setLinkTypeOptions] = useState<OptionItem[]>([]);
   const [activeViewId, setActiveViewId] = useState('');
 
   const [scopeKey, setScopeKey] = useState('');
@@ -246,18 +250,21 @@ const TopologyCanvasInner: React.FC = () => {
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [addAnnKind, setAddAnnKind] = useState<AnnotationKind | null>(null);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [linkStylesOpen, setLinkStylesOpen] = useState(false);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const loadMeta = useCallback(async () => {
-    const [s, v, tv] = await Promise.all([
+    const [s, v, tv, lto] = await Promise.all([
       api.get<Site[]>('/sites'),
       api.get<VLAN[]>('/vlans'),
       api.get<TopologyView[]>('/topology/views'),
+      api.get<OptionItem[]>('/options?category=link_type'),
     ]);
     setSites(s);
     setVlans(v);
     setViews(tv);
+    setLinkTypeOptions(lto);
   }, []);
 
   useEffect(() => {
@@ -302,7 +309,7 @@ const TopologyCanvasInner: React.FC = () => {
       const visibleIds = new Set(rawNodes.map((n) => n.id));
       rawEdges = rawEdges
         .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
-        .map((e) => styleEdge(e, showEdgeLabels, activeDir, canEdit));
+        .map((e) => styleEdge(e, showEdgeLabels, activeDir, canEdit, linkTypeOptions));
 
       const annNodes = showZones ? (res.annotations || []).map(annotationToNode) : [];
       const combined = [...annNodes, ...rawNodes];
@@ -357,7 +364,7 @@ const TopologyCanvasInner: React.FC = () => {
         setEdges(rawEdges);
       }
     },
-    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, canEdit, setNodes, setEdges]
+    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, canEdit, linkTypeOptions, setNodes, setEdges]
   );
 
   useEffect(() => {
@@ -838,6 +845,13 @@ const TopologyCanvasInner: React.FC = () => {
                 <StickyNote className="w-3.5 h-3.5 text-amber-400" /> Note
               </button>
               <button
+                onClick={() => setLinkStylesOpen(true)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                title="Configure line colors & styles per link type"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" /> Lines
+              </button>
+              <button
                 onClick={handleSaveLayout}
                 disabled={saving}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
@@ -1090,6 +1104,7 @@ const TopologyCanvasInner: React.FC = () => {
           panOnDrag={dragMode === 'pan' ? true : [1, 2]}
           multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
           connectionMode={ConnectionMode.Loose}
+          connectionLineType={ConnectionLineType.Bezier}
           onNodeClick={(_, node) => {
             setSelectedNode(node);
             setSelectedEdge(null);
@@ -1117,18 +1132,42 @@ const TopologyCanvasInner: React.FC = () => {
         </ReactFlow>
 
         {/* Bottom-left Legend & Stats HUD */}
-        <div className="pointer-events-none absolute bottom-3 left-14 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg border bg-[var(--surface)]/90 backdrop-blur text-[10px] text-[var(--fg-muted)]">
-          <span className="font-mono text-[var(--fg)]">{deviceCount} devices · {edges.length} links</span>
-          <span className="opacity-30">|</span>
-          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-cyan-400 inline-block" /> Fiber</span>
-          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-indigo-400 inline-block" /> Ethernet</span>
-          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-purple-400 inline-block" /> Wi-Fi</span>
-          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-amber-400 inline-block" /> VPN</span>
-          <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-emerald-400 inline-block" /> Virtual</span>
+        <div className="absolute bottom-3 left-14 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg border bg-[var(--surface)]/90 backdrop-blur text-[10px] text-[var(--fg-muted)] max-w-[calc(100%-96px)] overflow-x-auto">
+          <span className="font-mono text-[var(--fg)] shrink-0">{deviceCount} devices · {edges.length} links</span>
+          <span className="opacity-30 shrink-0">|</span>
+          {(linkTypeOptions.length > 0
+            ? linkTypeOptions.slice(0, 8).map((o) => o.name)
+            : ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual']
+          ).map((lt) => {
+            const vis = resolveLinkVisual(lt, linkTypeOptions);
+            return (
+              <button
+                key={lt}
+                type="button"
+                onClick={() => setLinkStylesOpen(true)}
+                className="inline-flex items-center gap-1.5 shrink-0 hover:text-[var(--fg)] transition-colors"
+                title={`Configure ${lt} line style`}
+              >
+                <svg width="18" height="6" viewBox="0 0 18 6" className="shrink-0">
+                  <line
+                    x1="1"
+                    y1="3"
+                    x2="17"
+                    y2="3"
+                    stroke={vis.color}
+                    strokeWidth="2"
+                    strokeDasharray={vis.dasharray}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span className="capitalize">{lt}</span>
+              </button>
+            );
+          })}
           {canEdit && (
             <>
-              <span className="opacity-30">|</span>
-              <span>Drag handles to connect</span>
+              <span className="opacity-30 shrink-0">|</span>
+              <span className="shrink-0">Drag handles to connect</span>
             </>
           )}
         </div>
@@ -1183,6 +1222,16 @@ const TopologyCanvasInner: React.FC = () => {
         onSave={handleSaveNamedView}
         onDelete={handleDeleteNamedView}
         onClose={() => setSaveViewOpen(false)}
+      />
+
+      <LinkStylesModal
+        open={linkStylesOpen}
+        options={linkTypeOptions}
+        canEdit={canEdit}
+        onChanged={async () => {
+          await loadMeta();
+        }}
+        onClose={() => setLinkStylesOpen(false)}
       />
     </div>
   );

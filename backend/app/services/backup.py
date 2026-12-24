@@ -229,7 +229,7 @@ def export_backup(db: Session) -> dict[str, Any]:
         for dr in db.query(DeviceRoleOption).order_by(DeviceRoleOption.id).all()
     ]
     option_items = [
-        {"id": oi.id, "category": oi.category, "name": oi.name}
+        {"id": oi.id, "category": oi.category, "name": oi.name, "color": oi.color, "line_style": oi.line_style}
         for oi in db.query(OptionItem).order_by(OptionItem.id).all()
     ]
 
@@ -477,7 +477,13 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
         db.query(OptionItem).delete()
         db.flush()
         for oi in data["option_items"]:
-            db.add(OptionItem(id=oi["id"], category=oi["category"], name=oi["name"]))
+            db.add(OptionItem(
+                id=oi["id"],
+                category=oi["category"],
+                name=oi["name"],
+                color=oi.get("color"),
+                line_style=oi.get("line_style"),
+            ))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
     db.commit()

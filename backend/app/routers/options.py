@@ -56,7 +56,13 @@ def create_option(payload: OptionItemCreate, db: Session = Depends(get_db)) -> O
     )
     if dup:
         raise HTTPException(status_code=409, detail=f"Option '{cleaned}' already exists.")
-    item = OptionItem(category=payload.category, name=cleaned)
+    color = payload.color.strip() if payload.color else None
+    item = OptionItem(
+        category=payload.category,
+        name=cleaned,
+        color=color or None,
+        line_style=payload.line_style,
+    )
     db.add(item)
     db.flush()
     log_change(db, "create", "option_item", item.id, f"Added {payload.category} option '{cleaned}'")
@@ -74,27 +80,33 @@ def update_option(
     item = db.get(OptionItem, option_id)
     if not item:
         raise HTTPException(status_code=404, detail="Option not found.")
-    cleaned = payload.name.strip()
-    if not cleaned:
-        raise HTTPException(status_code=400, detail="Option name cannot be empty.")
-    if cleaned != item.name:
-        dup = (
-            db.query(OptionItem)
-            .filter(OptionItem.category == item.category, OptionItem.name == cleaned)
-            .first()
-        )
-        if dup:
-            raise HTTPException(status_code=409, detail=f"Option '{cleaned}' already exists.")
-        old_name = item.name
-        item.name = cleaned
-        # Keep existing entities in sync with the renamed option
-        if item.category == "link_type":
-            db.query(Link).filter(Link.link_type == old_name).update({Link.link_type: cleaned})
-        elif item.category == "wireless_security":
-            db.query(WirelessSSID).filter(WirelessSSID.security == old_name).update({WirelessSSID.security: cleaned})
-        elif item.category == "vpn_protocol":
-            db.query(VPN).filter(VPN.protocol == old_name).update({VPN.protocol: cleaned})
-        log_change(db, "update", "option_item", item.id, f"Renamed {item.category} '{old_name}' → '{cleaned}'")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        cleaned = data["name"].strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="Option name cannot be empty.")
+        if cleaned != item.name:
+            dup = (
+                db.query(OptionItem)
+                .filter(OptionItem.category == item.category, OptionItem.name == cleaned)
+                .first()
+            )
+            if dup:
+                raise HTTPException(status_code=409, detail=f"Option '{cleaned}' already exists.")
+            old_name = item.name
+            item.name = cleaned
+            # Keep existing entities in sync with the renamed option
+            if item.category == "link_type":
+                db.query(Link).filter(Link.link_type == old_name).update({Link.link_type: cleaned})
+            elif item.category == "wireless_security":
+                db.query(WirelessSSID).filter(WirelessSSID.security == old_name).update({WirelessSSID.security: cleaned})
+            elif item.category == "vpn_protocol":
+                db.query(VPN).filter(VPN.protocol == old_name).update({VPN.protocol: cleaned})
+            log_change(db, "update", "option_item", item.id, f"Renamed {item.category} '{old_name}' → '{cleaned}'")
+    if "color" in data:
+        item.color = data["color"].strip() if data["color"] else None
+    if "line_style" in data:
+        item.line_style = data["line_style"]
     db.commit()
     db.refresh(item)
     return OptionItemRead.model_validate(item)

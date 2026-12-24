@@ -128,6 +128,8 @@ class OptionItem(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(64), nullable=False)
+    color: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    line_style: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class Device(Base):

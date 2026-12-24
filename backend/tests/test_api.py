@@ -593,6 +593,40 @@ def test_device_custom_color_topology_and_backup(client):
     assert cleared.json()["color"] is None
 
 
+def test_link_type_styles_and_curved_topology_edges(client):
+    opts = client.get("/api/v1/options?category=link_type").json()
+    eth = next(o for o in opts if o["name"] == "ethernet")
+    assert eth["color"] == "#eab308"
+    assert eth["line_style"] == "solid"
+    wifi = next(o for o in opts if o["name"] == "wireless")
+    assert wifi["color"] == "#3b82f6"
+    assert wifi["line_style"] == "dotted"
+
+    # Update link style without renaming
+    upd = client.put(f"/api/v1/options/{eth['id']}", json={"color": "#22c55e", "line_style": "long-dash"})
+    assert upd.status_code == 200
+    assert upd.json()["name"] == "ethernet"
+    assert upd.json()["color"] == "#22c55e"
+    assert upd.json()["line_style"] == "long-dash"
+
+    # Verify topology edges use Bezier default type
+    site = client.post("/api/v1/sites", json={"name": "Curve Lab"}).json()
+    d1 = client.post("/api/v1/devices", json={"name": "r1", "role": "router", "site_id": site["id"]}).json()
+    d2 = client.post("/api/v1/devices", json={"name": "s1", "role": "switch", "site_id": site["id"]}).json()
+    lk = client.post("/api/v1/links", json={"source_device_id": d1["id"], "target_device_id": d2["id"], "link_type": "dac"}).json()
+    topo = client.get("/api/v1/topology?mode=physical").json()
+    edge = next(e for e in topo["edges"] if e["id"] == f"link-{lk['id']}")
+    assert edge["type"] == "default"
+
+    # Backup round-trip preserves option_items color & line_style
+    exported = client.get("/api/v1/backup/export").json()
+    assert client.post("/api/v1/backup/import", json=exported).status_code == 200
+    opts_after = client.get("/api/v1/options?category=link_type").json()
+    eth_after = next(o for o in opts_after if o["name"] == "ethernet")
+    assert eth_after["color"] == "#22c55e"
+    assert eth_after["line_style"] == "long-dash"
+
+
 
 
 

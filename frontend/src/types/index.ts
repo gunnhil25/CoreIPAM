@@ -119,11 +119,14 @@ export interface DeviceRoleOption {
 }
 
 export type OptionCategory = 'link_type' | 'wireless_security' | 'vpn_protocol';
+export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'long-dash';
 
 export interface OptionItem {
   id: number;
   category: OptionCategory;
   name: string;
+  color?: string | null;
+  line_style?: LineStyle | null;
 }
 
 export interface Device {

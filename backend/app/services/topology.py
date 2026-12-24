@@ -101,7 +101,7 @@ def _build_link_edge(lk: Link, compact_label: bool = False) -> dict[str, Any]:
         "source": f"device-{lk.source_device_id}",
         "target": f"device-{lk.target_device_id}",
         "label": " · ".join(label_parts) if label_parts else lk.link_type,
-        "type": "smoothstep",
+        "type": "default",
         "animated": lk.link_type in ("vpn", "virtual"),
         "data": {
             "kind": "link",
@@ -180,7 +180,7 @@ def _append_wireless_and_vpns(
                 "source": f"device-{ap.id}",
                 "target": nid,
                 "label": "Wi-Fi",
-                "type": "smoothstep",
+                "type": "default",
                 "data": {"kind": "wireless", "link_type": "wireless"},
             })
 
@@ -210,7 +210,7 @@ def _append_wireless_and_vpns(
                 "source": f"device-{v.gateway_device_id}",
                 "target": nid,
                 "label": v.protocol,
-                "type": "smoothstep",
+                "type": "default",
                 "animated": True,
                 "data": {"kind": "vpn", "link_type": "vpn"},
             })
@@ -348,7 +348,7 @@ def build_topology(
                     "source": f"device-{dev.parent_device_id}",
                     "target": f"device-{dev.id}",
                     "label": "virtual",
-                    "type": "smoothstep",
+                    "type": "default",
                     "animated": True,
                     "data": {"kind": "virtual", "link_type": "virtual"},
                 })

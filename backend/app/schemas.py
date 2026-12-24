@@ -236,15 +236,20 @@ class DeviceRoleOptionRead(DeviceRoleOptionBase):
 
 # --- Generic Dropdown Options ---
 OptionCategory = Literal["link_type", "wireless_security", "vpn_protocol"]
+LineStyle = Literal["solid", "dashed", "dotted", "long-dash"]
 
 
 class OptionItemCreate(BaseModel):
     category: OptionCategory
     name: str = Field(..., min_length=1, max_length=64)
+    color: str | None = Field(default=None, max_length=32)
+    line_style: LineStyle | None = None
 
 
 class OptionItemUpdate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    color: str | None = Field(default=None, max_length=32)
+    line_style: LineStyle | None = None
 
 
 class OptionItemRead(BaseModel):
@@ -252,6 +257,8 @@ class OptionItemRead(BaseModel):
     id: int
     category: OptionCategory
     name: str
+    color: str | None = None
+    line_style: LineStyle | None = None
 
 
 # --- Devices ---
