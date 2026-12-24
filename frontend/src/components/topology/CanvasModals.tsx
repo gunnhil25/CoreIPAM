@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { AnnotationKind, DeviceRole, DeviceRoleOption, LineStyle, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
 import { Modal } from '../Modal';
@@ -425,13 +425,58 @@ export const LinkStylesModal: React.FC<{
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('#6366f1');
   const [newStyle, setNewStyle] = useState<LineStyle>('solid');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editColor, setEditColor] = useState('#6366f1');
+  const [editStyle, setEditStyle] = useState<LineStyle>('solid');
   const [error, setError] = useState('');
 
-  const handleUpdate = async (opt: OptionItem, patch: { color?: string; line_style?: LineStyle }) => {
+  const handleUpdate = async (
+    opt: OptionItem,
+    patch: { name?: string; color?: string; line_style?: LineStyle }
+  ) => {
     if (!canEdit) return;
     setError('');
     try {
       await api.put(`/options/${opt.id}`, patch);
+      await onChanged();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const startEdit = (opt: OptionItem) => {
+    const vis = resolveLinkVisual(opt.name, options);
+    setError('');
+    setEditingId(opt.id);
+    setEditName(opt.name);
+    setEditColor(vis.color);
+    setEditStyle(vis.lineStyle);
+  };
+
+  const handleSaveEdit = async (opt: OptionItem) => {
+    if (!canEdit || !editName.trim()) return;
+    setError('');
+    try {
+      await api.put(`/options/${opt.id}`, {
+        name: editName.trim(),
+        color: editColor,
+        line_style: editStyle,
+      });
+      setEditingId(null);
+      await onChanged();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleDelete = async (opt: OptionItem) => {
+    if (!canEdit) return;
+    if (!confirm(`Delete link type '${opt.name}'?`)) return;
+    setError('');
+    try {
+      await api.del(`/options/${opt.id}`);
+      if (editingId === opt.id) setEditingId(null);
       await onChanged();
     } catch (err: any) {
       setError(err.message);
@@ -460,7 +505,7 @@ export const LinkStylesModal: React.FC<{
     <Modal open={open} onClose={onClose} title="Link Line Styles">
       <div className="space-y-3 text-xs">
         <p className="text-[var(--fg-muted)]">
-          Customize the color and line pattern for each connection type on the topology canvas.
+          Add, rename, style, or remove connection types. Renaming automatically updates existing links using that type.
         </p>
         {error && (
           <div className="p-2 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">
@@ -503,48 +548,122 @@ export const LinkStylesModal: React.FC<{
         )}
 
         <div className="max-h-72 overflow-y-auto divide-y rounded-lg border bg-[var(--surface-2)]/40">
-          {options.map((opt) => {
-            const vis = resolveLinkVisual(opt.name, options);
-            return (
-              <div key={opt.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <svg width="46" height="16" viewBox="0 0 46 16" className="shrink-0">
-                    <path
-                      d="M 2 12 C 15 12, 31 4, 44 4"
-                      fill="none"
-                      stroke={vis.color}
-                      strokeWidth="2.4"
-                      strokeDasharray={vis.dasharray}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span className="font-mono font-medium truncate">{opt.name}</span>
-                </div>
+          {options.length === 0 ? (
+            <div className="p-4 text-center text-[var(--fg-muted)]">No link types configured yet.</div>
+          ) : (
+            options.map((opt) => {
+              const vis = resolveLinkVisual(opt.name, options);
+              const isEditing = editingId === opt.id;
+              const previewColor = isEditing ? editColor : vis.color;
+              const previewDash = isEditing ? LINE_STYLE_DASHARRAY[editStyle] : vis.dasharray;
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    type="color"
-                    disabled={!canEdit}
-                    value={vis.color}
-                    onChange={(e) => handleUpdate(opt, { color: e.target.value, line_style: vis.lineStyle })}
-                    className="h-6 w-8 rounded border bg-transparent cursor-pointer disabled:opacity-50"
-                    title={`Color for ${opt.name}`}
-                  />
-                  <select
-                    disabled={!canEdit}
-                    value={vis.lineStyle}
-                    onChange={(e) => handleUpdate(opt, { color: vis.color, line_style: e.target.value as LineStyle })}
-                    className="px-2 py-1 rounded border bg-[var(--surface)] text-[11px] disabled:opacity-50"
-                  >
-                    <option value="solid">Solid</option>
-                    <option value="dashed">Dashed</option>
-                    <option value="dotted">Dotted</option>
-                    <option value="long-dash">Long Dash</option>
-                  </select>
+              return (
+                <div key={opt.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <svg width="42" height="16" viewBox="0 0 42 16" className="shrink-0">
+                      <path
+                        d="M 2 12 C 14 12, 28 4, 40 4"
+                        fill="none"
+                        stroke={previewColor}
+                        strokeWidth="2.4"
+                        strokeDasharray={previewDash}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    {isEditing ? (
+                      <input
+                        autoFocus
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveEdit(opt);
+                          } else if (e.key === 'Escape') {
+                            setEditingId(null);
+                          }
+                        }}
+                        className="flex-1 min-w-[70px] px-2 py-1 rounded border bg-[var(--surface)] font-mono outline-none focus:border-indigo-500"
+                      />
+                    ) : (
+                      <span className="font-mono font-medium truncate">{opt.name}</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="color"
+                      disabled={!canEdit}
+                      value={previewColor}
+                      onChange={(e) =>
+                        isEditing
+                          ? setEditColor(e.target.value)
+                          : handleUpdate(opt, { color: e.target.value, line_style: vis.lineStyle })
+                      }
+                      className="h-6 w-7 rounded border bg-transparent cursor-pointer disabled:opacity-50"
+                      title={`Color for ${opt.name}`}
+                    />
+                    <select
+                      disabled={!canEdit}
+                      value={isEditing ? editStyle : vis.lineStyle}
+                      onChange={(e) =>
+                        isEditing
+                          ? setEditStyle(e.target.value as LineStyle)
+                          : handleUpdate(opt, { color: vis.color, line_style: e.target.value as LineStyle })
+                      }
+                      className="px-1.5 py-1 rounded border bg-[var(--surface)] text-[11px] disabled:opacity-50"
+                    >
+                      <option value="solid">Solid</option>
+                      <option value="dashed">Dashed</option>
+                      <option value="dotted">Dotted</option>
+                      <option value="long-dash">Long Dash</option>
+                    </select>
+
+                    {canEdit &&
+                      (isEditing ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(opt)}
+                            className="p-1 rounded text-emerald-400 hover:bg-emerald-500/15"
+                            title="Save changes"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="p-1 rounded text-[var(--fg-muted)] hover:bg-[var(--surface-2)]"
+                            title="Cancel"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => startEdit(opt)}
+                            className="p-1 rounded text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)]"
+                            title="Rename / edit link type"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(opt)}
+                            className="p-1 rounded text-[var(--fg-muted)] hover:text-rose-400 hover:bg-rose-500/15"
+                            title="Delete link type"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         <div className="flex justify-end pt-1">

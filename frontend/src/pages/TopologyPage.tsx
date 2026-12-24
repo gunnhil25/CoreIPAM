@@ -1230,6 +1230,7 @@ const TopologyCanvasInner: React.FC = () => {
         canEdit={canEdit}
         onChanged={async () => {
           await loadMeta();
+          await reloadPreservingPositions();
         }}
         onClose={() => setLinkStylesOpen(false)}
       />
