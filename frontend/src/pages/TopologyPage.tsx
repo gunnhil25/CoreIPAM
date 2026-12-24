@@ -18,18 +18,23 @@ import {
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { toPng, toSvg } from 'html-to-image';
 import {
+  AlignHorizontalDistributeCenter,
+  AlignVerticalDistributeCenter,
   Bookmark,
   Crosshair,
   Download,
   Eye,
   Hand,
   MousePointer2,
+  Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   SquareDashed,
   StickyNote,
+  Wand2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -44,7 +49,7 @@ import {
   TopologyView,
   VLAN,
 } from '../types';
-import { CANVAS_NODE_TYPES } from '../components/topology/CanvasNodes';
+import { CANVAS_NODE_TYPES, CARD_COLOR_SWATCHES } from '../components/topology/CanvasNodes';
 import { CanvasInspector } from '../components/topology/CanvasInspector';
 import {
   AddAnnotationModal,
@@ -229,6 +234,7 @@ const TopologyCanvasInner: React.FC = () => {
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
   const [saving, setSaving] = useState(false);
+  const [batchColorOpen, setBatchColorOpen] = useState(false);
 
   // Modals
   const [connectPair, setConnectPair] = useState<{
@@ -521,6 +527,128 @@ const TopologyCanvasInner: React.FC = () => {
       await persistMovedNodes(draggedNodes);
     },
     [persistMovedNodes]
+  );
+
+  const selectedAlignableNodes = useMemo(
+    () =>
+      nodes.filter(
+        (n) =>
+          n.selected &&
+          n.type !== 'zoneNode' &&
+          n.type !== 'noteNode' &&
+          n.type !== 'groupNode'
+      ),
+    [nodes]
+  );
+
+  const selectedDeviceNodes = useMemo(
+    () => selectedAlignableNodes.filter((n) => n.data?.kind === 'device' && n.data?.device_id),
+    [selectedAlignableNodes]
+  );
+
+  useEffect(() => {
+    if (selectedAlignableNodes.length < 2) {
+      setBatchColorOpen(false);
+    }
+  }, [selectedAlignableNodes.length]);
+
+  const handleAlignSelected = useCallback(
+    async (axis: 'auto' | 'horizontal' | 'vertical' = 'auto') => {
+      if (selectedAlignableNodes.length < 2) return;
+
+      const getDim = (n: Node) => ({
+        w: typeof n.measured?.width === 'number' && n.measured.width > 0 ? n.measured.width : 210,
+        h: typeof n.measured?.height === 'number' && n.measured.height > 0 ? n.measured.height : 78,
+      });
+
+      const centers = selectedAlignableNodes.map((n) => {
+        const { w, h } = getDim(n);
+        return { cx: n.position.x + w / 2, cy: n.position.y + h / 2 };
+      });
+      const spanX = Math.max(...centers.map((c) => c.cx)) - Math.min(...centers.map((c) => c.cx));
+      const spanY = Math.max(...centers.map((c) => c.cy)) - Math.min(...centers.map((c) => c.cy));
+      const orientation: 'horizontal' | 'vertical' =
+        axis === 'auto' ? (spanX >= spanY ? 'horizontal' : 'vertical') : axis;
+
+      const newPosMap = new Map<string, { x: number; y: number }>();
+
+      if (orientation === 'horizontal') {
+        const sorted = [...selectedAlignableNodes].sort(
+          (a, b) => a.position.x - b.position.x || a.position.y - b.position.y
+        );
+        const avgCenterY =
+          sorted.reduce((acc, n) => acc + n.position.y + getDim(n).h / 2, 0) / sorted.length;
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const totalWidth = sorted.reduce((acc, n) => acc + getDim(n).w, 0);
+        const currentSpan = last.position.x + getDim(last).w - first.position.x;
+        const gap = Math.max(40, (currentSpan - totalWidth) / (sorted.length - 1));
+
+        let cursorX = first.position.x;
+        for (const n of sorted) {
+          const { w, h } = getDim(n);
+          newPosMap.set(n.id, {
+            x: Math.round(cursorX),
+            y: Math.round(avgCenterY - h / 2),
+          });
+          cursorX += w + gap;
+        }
+      } else {
+        const sorted = [...selectedAlignableNodes].sort(
+          (a, b) => a.position.y - b.position.y || a.position.x - b.position.x
+        );
+        const avgCenterX =
+          sorted.reduce((acc, n) => acc + n.position.x + getDim(n).w / 2, 0) / sorted.length;
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const totalHeight = sorted.reduce((acc, n) => acc + getDim(n).h, 0);
+        const currentSpan = last.position.y + getDim(last).h - first.position.y;
+        const gap = Math.max(36, (currentSpan - totalHeight) / (sorted.length - 1));
+
+        let cursorY = first.position.y;
+        for (const n of sorted) {
+          const { w, h } = getDim(n);
+          newPosMap.set(n.id, {
+            x: Math.round(avgCenterX - w / 2),
+            y: Math.round(cursorY),
+          });
+          cursorY += h + gap;
+        }
+      }
+
+      const movedNodes: Node[] = [];
+      setNodes((curr) =>
+        curr.map((n) => {
+          const pos = newPosMap.get(n.id);
+          if (!pos) return n;
+          const updated = { ...n, position: pos };
+          movedNodes.push(updated);
+          return updated;
+        })
+      );
+
+      if (movedNodes.length > 0) {
+        await persistMovedNodes(movedNodes);
+      }
+    },
+    [selectedAlignableNodes, setNodes, persistMovedNodes]
+  );
+
+  const handleBatchColor = useCallback(
+    async (color: string | null) => {
+      if (!canEdit || selectedDeviceNodes.length === 0) return;
+      const targetIds = new Set(selectedDeviceNodes.map((n) => n.id));
+      setNodes((curr) =>
+        curr.map((n) => (targetIds.has(n.id) ? { ...n, data: { ...n.data, color } } : n))
+      );
+      setBatchColorOpen(false);
+      await Promise.all(
+        selectedDeviceNodes.map((n) =>
+          api.put(`/devices/${n.data.device_id}`, { color }).catch(() => {})
+        )
+      );
+    },
+    [canEdit, selectedDeviceNodes, setNodes]
   );
 
   const handleSaveLayout = async () => {
@@ -823,6 +951,25 @@ const TopologyCanvasInner: React.FC = () => {
               <Hand className="w-3 h-3" /> Pan
             </button>
           </div>
+          <button
+            onClick={() => handleAlignSelected('auto')}
+            disabled={selectedAlignableNodes.length < 2}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
+              selectedAlignableNodes.length >= 2
+                ? 'bg-indigo-500 text-white border-indigo-500 hover:bg-indigo-600'
+                : 'bg-[var(--surface)] text-[var(--fg-muted)] opacity-50 cursor-not-allowed'
+            }`}
+            title={
+              selectedAlignableNodes.length >= 2
+                ? `Auto-align ${selectedAlignableNodes.length} selected cards with equal spacing`
+                : 'Drag-select 2+ cards to auto-align with equal spacing'
+            }
+          >
+            <Wand2 className="w-3 h-3" /> Align
+            {selectedAlignableNodes.length >= 2 && (
+              <span className="font-mono text-[10px]">({selectedAlignableNodes.length})</span>
+            )}
+          </button>
           {focusNodeId && (
             <button
               onClick={() => setFocusNodeId(null)}
@@ -855,6 +1002,79 @@ const TopologyCanvasInner: React.FC = () => {
 
       {/* Main Canvas */}
       <div ref={wrapperRef} className="relative flex-1 rounded-xl border bg-[var(--surface)] overflow-hidden min-h-[420px]">
+        {/* Floating Multi-Selection Alignment & Color Toolbar */}
+        {selectedAlignableNodes.length >= 2 && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border bg-[var(--surface)]/95 backdrop-blur shadow-xl text-xs">
+            <span className="text-[11px] font-mono text-[var(--fg-muted)] px-1">
+              {selectedAlignableNodes.length} selected
+            </span>
+            <span className="h-4 w-px bg-[var(--border)]" />
+            <button
+              onClick={() => handleAlignSelected('auto')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-medium"
+              title="Auto-detect row/column and line up selected cards with equal spacing"
+            >
+              <Wand2 className="w-3.5 h-3.5" /> Auto-Align
+            </button>
+            <button
+              onClick={() => handleAlignSelected('horizontal')}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500"
+              title="Line up horizontally with equal spacing"
+            >
+              <AlignHorizontalDistributeCenter className="w-3.5 h-3.5" /> Row
+            </button>
+            <button
+              onClick={() => handleAlignSelected('vertical')}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500"
+              title="Line up vertically with equal spacing"
+            >
+              <AlignVerticalDistributeCenter className="w-3.5 h-3.5" /> Column
+            </button>
+            {canEdit && selectedDeviceNodes.length > 0 && (
+              <>
+                <span className="h-4 w-px bg-[var(--border)]" />
+                <div className="relative">
+                  <button
+                    onClick={() => setBatchColorOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500"
+                    title="Assign custom color to selected device cards"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-indigo-400" /> Color
+                  </button>
+                  {batchColorOpen && (
+                    <div className="absolute right-0 top-full mt-1.5 p-2 rounded-xl border bg-[var(--surface)] shadow-xl flex items-center gap-1.5 z-30">
+                      {CARD_COLOR_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => handleBatchColor(c)}
+                          className="w-5 h-5 rounded-full border border-white/20 hover:scale-110 transition-transform"
+                          style={{ backgroundColor: c }}
+                          title={c}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        defaultValue="#6366f1"
+                        onChange={(e) => handleBatchColor(e.target.value)}
+                        className="w-6 h-6 rounded border bg-transparent cursor-pointer"
+                        title="Custom hex color"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleBatchColor(null)}
+                        className="p-1 rounded hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                        title="Reset to default role colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
         <ReactFlow
           nodes={displayNodes}
           edges={displayEdges}
@@ -889,7 +1109,11 @@ const TopologyCanvasInner: React.FC = () => {
         >
           <Background gap={20} size={1} color="var(--border)" />
           <Controls />
-          <MiniMap nodeStrokeWidth={2} className="!bg-[var(--surface)] !border" />
+          <MiniMap
+            nodeStrokeWidth={2}
+            nodeColor={(n) => (n.data?.color ? String(n.data.color) : '#6366f1')}
+            className="!bg-[var(--surface)] !border"
+          />
         </ReactFlow>
 
         {/* Bottom-left Legend & Stats HUD */}

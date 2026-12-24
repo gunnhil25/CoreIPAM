@@ -560,6 +560,39 @@ def test_link_topology_handles_persistence_and_backup(client):
     assert edge2["targetHandle"] == "bottom"
 
 
+def test_device_custom_color_topology_and_backup(client):
+    site = client.post("/api/v1/sites", json={"name": "Color Lab"}).json()
+    dev = client.post("/api/v1/devices", json={
+        "name": "edge-fw",
+        "role": "firewall",
+        "site_id": site["id"],
+        "color": "#ef4444",
+    })
+    assert dev.status_code == 201
+    dev_id = dev.json()["id"]
+    assert dev.json()["color"] == "#ef4444"
+
+    topo = client.get("/api/v1/topology?mode=physical").json()
+    node = next(n for n in topo["nodes"] if n["id"] == f"device-{dev_id}")
+    assert node["data"]["color"] == "#ef4444"
+
+    # Update color and verify backup round-trip
+    upd = client.put(f"/api/v1/devices/{dev_id}", json={"color": "#10b981"})
+    assert upd.status_code == 200
+    assert upd.json()["color"] == "#10b981"
+
+    exported = client.get("/api/v1/backup/export").json()
+    assert client.post("/api/v1/backup/import", json=exported).status_code == 200
+    topo2 = client.get("/api/v1/topology?mode=physical").json()
+    node2 = next(n for n in topo2["nodes"] if n["id"] == f"device-{dev_id}")
+    assert node2["data"]["color"] == "#10b981"
+
+    # Reset color to default (null)
+    cleared = client.put(f"/api/v1/devices/{dev_id}", json={"color": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["color"] is None
+
+
 
 
 

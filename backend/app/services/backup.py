@@ -112,6 +112,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "primary_ip_id": d.primary_ip_id,
             "management_url": d.management_url,
             "parent_device_id": d.parent_device_id,
+            "color": d.color,
             "notes": d.notes,
             "custom_fields": d.custom_fields or {},
         }
@@ -340,6 +341,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             primary_ip_id=None,
             management_url=d.get("management_url"),
             parent_device_id=None,
+            color=d.get("color"),
             notes=d.get("notes"),
             custom_fields=d.get("custom_fields", {}),
         ))

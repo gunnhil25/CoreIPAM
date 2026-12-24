@@ -140,6 +140,7 @@ export interface Device {
   primary_ip_id?: number | null;
   management_url?: string | null;
   parent_device_id?: number | null;
+  color?: string | null;
   notes?: string | null;
   custom_fields?: CustomFields;
   site_name?: string | null;

@@ -82,6 +82,7 @@ def _device_node_data(dev: Device) -> dict[str, Any]:
         "rack_u_position": dev.rack_u_position,
         "rack_u_height": dev.rack_u_height,
         "parent_device_id": dev.parent_device_id,
+        "color": dev.color,
         "ips": ips,
         "vlans": vlans,
         "notes": dev.notes,

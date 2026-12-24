@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Edge, Node } from '@xyflow/react';
-import { Crosshair, ExternalLink, Pencil, Trash2 } from 'lucide-react';
+import { Crosshair, ExternalLink, Palette, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { DeviceRole, DeviceRoleOption, LinkType, OptionItem, VLAN } from '../../types';
 import { SlideDrawer } from '../SlideDrawer';
 import { Badge } from '../Badge';
 import { CustomFieldsBadges } from '../CustomFieldsEditor';
 import { CreatableSelect } from '../CreatableSelect';
+import { CARD_COLOR_SWATCHES } from './CanvasNodes';
 
 interface CanvasInspectorProps {
   selectedNode: Node | null;
@@ -38,6 +39,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   const [devName, setDevName] = useState('');
   const [devRole, setDevRole] = useState<DeviceRole>('server');
   const [devMgmtUrl, setDevMgmtUrl] = useState('');
+  const [devColor, setDevColor] = useState('');
   const [devNotes, setDevNotes] = useState('');
   const [roleOpts, setRoleOpts] = useState<string[]>(DEVICE_ROLES);
   const [linkTypeOpts, setLinkTypeOpts] = useState<string[]>(LINK_TYPES);
@@ -68,6 +70,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
       setDevName(String(selectedNode.data.label || ''));
       setDevRole((selectedNode.data.role as DeviceRole) || 'server');
       setDevMgmtUrl(String(selectedNode.data.management_url || ''));
+      setDevColor(selectedNode.data.color ? String(selectedNode.data.color) : '');
       setDevNotes(String(selectedNode.data.notes || ''));
     } else if (selectedNode?.data?.kind === 'zone' || selectedNode?.data?.kind === 'note') {
       setAnnLabel(String(selectedNode.data.label || ''));
@@ -93,6 +96,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
         name: devName,
         role: devRole,
         management_url: devMgmtUrl || null,
+        color: devColor || null,
         notes: devNotes || null,
       });
       setEditing(false);
@@ -102,6 +106,18 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
       setError(err.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuickColorChange = async (color: string | null) => {
+    if (!selectedNode?.data?.device_id || !canEdit) return;
+    setDevColor(color || '');
+    setError('');
+    try {
+      await api.put(`/devices/${selectedNode.data.device_id}`, { color });
+      await onMutated();
+    } catch (err: any) {
+      setError(err.message);
     }
   };
 
@@ -230,6 +246,62 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               )}
             </div>
 
+            {canEdit && (
+              <div className="border-t pt-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)] font-medium">
+                    <Palette className="w-3.5 h-3.5" /> Card Color
+                  </span>
+                  {devColor && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickColorChange(null)}
+                      className="inline-flex items-center gap-1 text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      title="Reset to default role color"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CARD_COLOR_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => handleQuickColorChange(c)}
+                      className={`w-5 h-5 rounded-full border-2 transition-transform ${
+                        devColor.toLowerCase() === c.toLowerCase()
+                          ? 'border-white scale-110 ring-2 ring-indigo-500/50'
+                          : 'border-transparent hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c }}
+                      title={c}
+                    />
+                  ))}
+                  <label
+                    className="w-5 h-5 rounded-full border border-dashed border-[var(--fg-muted)]/60 flex items-center justify-center cursor-pointer overflow-hidden hover:border-indigo-400"
+                    title="Pick custom hex color"
+                  >
+                    <input
+                      type="color"
+                      value={devColor || '#6366f1'}
+                      onChange={(e) => handleQuickColorChange(e.target.value)}
+                      className="w-8 h-8 cursor-pointer opacity-0 absolute"
+                    />
+                    <span
+                      className="w-3 h-3 rounded-full"
+                      style={{
+                        background:
+                          devColor && !CARD_COLOR_SWATCHES.some((s) => s.toLowerCase() === devColor.toLowerCase())
+                            ? devColor
+                            : 'conic-gradient(#ef4444, #f59e0b, #10b981, #0ea5e9, #8b5cf6, #ec4899, #ef4444)',
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             {Boolean(selectedNode.data.management_url) && (
               <a
                 href={String(selectedNode.data.management_url)}
@@ -297,6 +369,40 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               <span className="text-[var(--fg-muted)]">Management URL</span>
               <input value={devMgmtUrl} onChange={(e) => setDevMgmtUrl(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[var(--fg-muted)]">Card Color</span>
+                {devColor && (
+                  <button
+                    type="button"
+                    onClick={() => setDevColor('')}
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Default
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CARD_COLOR_SWATCHES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDevColor(c)}
+                    className={`w-5 h-5 rounded-full border-2 ${
+                      devColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={devColor || '#6366f1'}
+                  onChange={(e) => setDevColor(e.target.value)}
+                  className="h-6 w-8 rounded border bg-transparent cursor-pointer"
+                  title="Custom hex color"
+                />
+              </div>
+            </div>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Notes</span>
               <textarea rows={3} value={devNotes} onChange={(e) => setDevNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />

@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import { AnnotationKind, DeviceRole, DeviceRoleOption, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
 import { Modal } from '../Modal';
 import { CreatableSelect } from '../CreatableSelect';
+import { CARD_COLOR_SWATCHES } from './CanvasNodes';
 
 const DEVICE_ROLES: DeviceRole[] = ['router', 'switch', 'firewall', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation', 'ups', 'pdu', 'camera', 'other'];
 const LINK_TYPES: LinkType[] = ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual', 'lag', 'other'];
@@ -128,6 +129,7 @@ export const QuickAddDeviceModal: React.FC<{
   const [manufacturer, setManufacturer] = useState('');
   const [model, setModel] = useState('');
   const [managementUrl, setManagementUrl] = useState('');
+  const [color, setColor] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -155,8 +157,9 @@ export const QuickAddDeviceModal: React.FC<{
         manufacturer: manufacturer || null,
         model: model || null,
         management_url: managementUrl || null,
+        color: color || null,
       });
-      setName(''); setManufacturer(''); setModel(''); setManagementUrl('');
+      setName(''); setManufacturer(''); setModel(''); setManagementUrl(''); setColor('');
       await onCreated();
       onClose();
     } catch (err: any) {
@@ -201,6 +204,34 @@ export const QuickAddDeviceModal: React.FC<{
             <span className="text-[var(--fg-muted)]">Management URL</span>
             <input value={managementUrl} onChange={(e) => setManagementUrl(e.target.value)} placeholder="https://10.10.10.5" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
           </label>
+          <div className="col-span-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[var(--fg-muted)]">Card Color (optional)</span>
+              {color && (
+                <button type="button" onClick={() => setColor('')} className="text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)]">
+                  Reset to role default
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CARD_COLOR_SWATCHES.map((c) => (
+                <button
+                  type="button"
+                  key={c}
+                  onClick={() => setColor(c)}
+                  className={`w-5 h-5 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-transparent'}`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              <input
+                type="color"
+                value={color || '#6366f1'}
+                onChange={(e) => setColor(e.target.value)}
+                className="h-6 w-8 rounded border bg-transparent cursor-pointer"
+                title="Custom hex color"
+              />
+            </div>
+          </div>
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg border">Cancel</button>

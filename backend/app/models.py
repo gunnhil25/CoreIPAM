@@ -149,6 +149,7 @@ class Device(Base):
     )
     management_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     parent_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
+    color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
 

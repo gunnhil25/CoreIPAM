@@ -37,6 +37,7 @@ def _to_read(db: Session, d: Device) -> DeviceRead:
         primary_ip_id=d.primary_ip_id,
         management_url=d.management_url,
         parent_device_id=d.parent_device_id,
+        color=d.color,
         notes=d.notes,
         custom_fields=d.custom_fields or {},
         site_name=d.site.name if d.site else None,
@@ -169,6 +170,8 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
     data = payload.model_dump()
     data["role"] = data["role"].strip()
     data["management_url"] = normalize_web_url(data.get("management_url"))
+    if data.get("color") is not None:
+        data["color"] = data["color"].strip() or None
     _ensure_role_option(db, data["role"])
     d = Device(**data)
     db.add(d)
@@ -199,6 +202,8 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
         _ensure_role_option(db, data["role"])
     if "management_url" in data:
         data["management_url"] = normalize_web_url(data["management_url"])
+    if "color" in data and data["color"] is not None:
+        data["color"] = data["color"].strip() or None
     for k, v in data.items():
         setattr(d, k, v)
     log_change(db, "update", "device", d.id, f"Updated device '{d.name}'")

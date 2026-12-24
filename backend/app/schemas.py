@@ -268,6 +268,7 @@ class DeviceBase(BaseModel):
     primary_ip_id: int | None = None
     management_url: str | None = None
     parent_device_id: int | None = None
+    color: str | None = Field(default=None, max_length=32)
     notes: str | None = None
     custom_fields: CustomFields = Field(default_factory=dict)
 
@@ -289,6 +290,7 @@ class DeviceUpdate(BaseModel):
     primary_ip_id: int | None = None
     management_url: str | None = None
     parent_device_id: int | None = None
+    color: str | None = Field(default=None, max_length=32)
     notes: str | None = None
     custom_fields: CustomFields | None = None
 

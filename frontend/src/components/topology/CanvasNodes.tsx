@@ -26,6 +26,19 @@ export const ROLE_ICON: Record<string, React.FC<{ className?: string }>> = {
   iot: Box,
 };
 
+export const CARD_COLOR_SWATCHES = [
+  '#6366f1',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#f97316',
+  '#64748b',
+];
+
 const VIRTUAL_ROLES = new Set(['vm', 'lxc', 'container', 'docker', 'pod', 'k8s', 'kubernetes', 'virtual', 'jail']);
 
 const ROLE_ACCENT: Record<string, string> = {
@@ -78,6 +91,7 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
   const showIps = data._showIps !== false;
   const dimmed = Boolean(data._dimmed);
   const highlighted = Boolean(data._highlighted);
+  const customColor = data.color ? String(data.color) : null;
   const extraIps = orderedIps.slice(1);
   const allIpsTooltip = orderedIps
     .map((ip) => `${ip.interface_name ? `${ip.interface_name}: ` : ''}${ip.ip_address}${ip.vlan_tag ? ` (VLAN ${ip.vlan_tag})` : ''}`)
@@ -90,13 +104,33 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
           ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-indigo-500/20'
           : 'hover:border-indigo-500/70'
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
+      style={
+        customColor
+          ? {
+              borderColor: selected || highlighted ? undefined : `${customColor}99`,
+              background: `linear-gradient(135deg, ${customColor}24 0%, var(--surface) 65%)`,
+              boxShadow: selected || highlighted ? undefined : `inset 3px 0 0 0 ${customColor}`,
+            }
+          : undefined
+      }
     >
       <Handle id="top" type="source" position={Position.Top} className="canvas-handle" />
       <Handle id="right" type="source" position={Position.Right} className="canvas-handle" />
       <Handle id="bottom" type="source" position={Position.Bottom} className="canvas-handle" />
       <Handle id="left" type="source" position={Position.Left} className="canvas-handle" />
       <div className="flex items-start gap-2.5">
-        <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${accent}`}>
+        <div
+          className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${customColor ? '' : accent}`}
+          style={
+            customColor
+              ? {
+                  backgroundColor: `${customColor}26`,
+                  borderColor: `${customColor}66`,
+                  color: customColor,
+                }
+              : undefined
+          }
+        >
           <Icon className="w-4 h-4" />
         </div>
         <div className="min-w-0 flex-1">
