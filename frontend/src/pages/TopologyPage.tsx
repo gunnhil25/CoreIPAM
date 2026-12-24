@@ -271,6 +271,12 @@ const TopologyCanvasInner: React.FC = () => {
     loadMeta().catch(() => {});
   }, [loadMeta]);
 
+  useEffect(() => {
+    if (linkStylesOpen) {
+      loadMeta().catch(() => {});
+    }
+  }, [linkStylesOpen, loadMeta]);
+
   const loadTopology = useCallback(
     async (
       forceAutoLayout = false,
@@ -1136,7 +1142,7 @@ const TopologyCanvasInner: React.FC = () => {
           <span className="font-mono text-[var(--fg)] shrink-0">{deviceCount} devices · {edges.length} links</span>
           <span className="opacity-30 shrink-0">|</span>
           {(linkTypeOptions.length > 0
-            ? linkTypeOptions.slice(0, 8).map((o) => o.name)
+            ? linkTypeOptions.map((o) => o.name)
             : ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtual']
           ).map((lt) => {
             const vis = resolveLinkVisual(lt, linkTypeOptions);
@@ -1181,7 +1187,10 @@ const TopologyCanvasInner: React.FC = () => {
         canEdit={canEdit}
         onClose={() => { setSelectedNode(null); setSelectedEdge(null); }}
         onFocusNode={(nid) => setFocusNodeId((curr) => (curr === nid ? null : nid))}
-        onMutated={reloadPreservingPositions}
+        onMutated={async () => {
+          await loadMeta();
+          await reloadPreservingPositions();
+        }}
       />
 
       {/* Modals */}
@@ -1193,7 +1202,10 @@ const TopologyCanvasInner: React.FC = () => {
         targetHandle={connectPair?.targetHandle}
         vlans={vlans}
         onClose={() => setConnectPair(null)}
-        onCreated={reloadPreservingPositions}
+        onCreated={async () => {
+          await loadMeta();
+          await reloadPreservingPositions();
+        }}
       />
 
       <QuickAddDeviceModal
