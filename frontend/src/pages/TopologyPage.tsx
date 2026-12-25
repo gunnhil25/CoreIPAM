@@ -208,6 +208,10 @@ const TopologyCanvasInner: React.FC = () => {
 
   const [mode, setMode] = useState<TopologyMode>('physical');
   const [layoutDir, setLayoutDir] = useState<LayoutDirection>('DOWN');
+  const layoutDirRef = useRef<LayoutDirection>('DOWN');
+  layoutDirRef.current = layoutDir;
+  const [layoutPreset, setLayoutPreset] = useState<'CUSTOM' | LayoutDirection>('CUSTOM');
+  const [hasSavedLayout, setHasSavedLayout] = useState(false);
   const [siteId, setSiteId] = useState('');
   const [vlanId, setVlanId] = useState('');
   const [role, setRole] = useState('');
@@ -239,6 +243,16 @@ const TopologyCanvasInner: React.FC = () => {
   const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
   const [saving, setSaving] = useState(false);
   const [batchColorOpen, setBatchColorOpen] = useState(false);
+  const loadSeqRef = useRef(0);
+  const colorTimersRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    const timers = colorTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
 
   // Modals
   const [connectPair, setConnectPair] = useState<{
@@ -283,15 +297,25 @@ const TopologyCanvasInner: React.FC = () => {
       overridePositions?: Record<string, { x: number; y: number }>,
       overrideDir?: LayoutDirection
     ) => {
+      const seq = ++loadSeqRef.current;
       const params = new URLSearchParams({ mode });
       if (siteId) params.set('site_id', siteId);
       if (vlanId) params.set('vlan_id', vlanId);
       if (role) params.set('role', role);
 
       const res = await api.get<TopologyResponse>(`/topology?${params.toString()}`);
+      if (seq !== loadSeqRef.current) return;
       setScopeKey(res.scope_key);
+      setHasSavedLayout(res.has_saved_layout);
+      const effectiveDir = overrideDir || layoutDirRef.current;
 
-      let rawNodes = res.nodes as Node[];
+      let rawNodes = (res.nodes as Node[]).map((n) => ({
+        ...n,
+        position: {
+          x: Number.isFinite(n.position?.x) ? n.position.x : 0,
+          y: Number.isFinite(n.position?.y) ? n.position.y : 0,
+        },
+      }));
       let rawEdges = res.edges as Edge[];
 
       // Client-side layer & IP stack filtering
@@ -311,11 +335,8 @@ const TopologyCanvasInner: React.FC = () => {
         });
       }
 
-      const activeDir = overrideDir || layoutDir;
       const visibleIds = new Set(rawNodes.map((n) => n.id));
-      rawEdges = rawEdges
-        .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
-        .map((e) => styleEdge(e, showEdgeLabels, activeDir, canEdit, linkTypeOptions));
+      rawEdges = rawEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
 
       const annNodes = showZones ? (res.annotations || []).map(annotationToNode) : [];
       const combined = [...annNodes, ...rawNodes];
@@ -326,7 +347,8 @@ const TopologyCanvasInner: React.FC = () => {
         );
         let fallbackMap = new Map<string, { x: number; y: number }>();
         if (missingNodes.length > 0) {
-          const positionedAll = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+          const positionedAll = await layoutWithElk(combined, rawEdges, effectiveDir);
+          if (seq !== loadSeqRef.current) return;
           positionedAll.forEach((n) => fallbackMap.set(n.id, n.position));
         }
         const applied = combined.map((n) => {
@@ -342,6 +364,7 @@ const TopologyCanvasInner: React.FC = () => {
       }
 
       if (res.has_saved_layout && !forceAutoLayout) {
+        setLayoutPreset('CUSTOM');
         // If some nodes don't have saved coords yet, compute fallback positions only for them
         const unsaved = combined.filter(
           (n) =>
@@ -351,7 +374,8 @@ const TopologyCanvasInner: React.FC = () => {
             n.position.y === 0
         );
         if (unsaved.length > 0 && unsaved.length < rawNodes.length) {
-          const positionedAll = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+          const positionedAll = await layoutWithElk(combined, rawEdges, effectiveDir);
+          if (seq !== loadSeqRef.current) return;
           const posById = new Map(positionedAll.map((n) => [n.id, n.position]));
           setNodes(
             combined.map((n) =>
@@ -365,31 +389,36 @@ const TopologyCanvasInner: React.FC = () => {
         }
         setEdges(rawEdges);
       } else {
-        const positioned = await layoutWithElk(combined, rawEdges, overrideDir || layoutDir);
+        setLayoutPreset(effectiveDir);
+        const positioned = await layoutWithElk(combined, rawEdges, effectiveDir);
+        if (seq !== loadSeqRef.current) return;
         setNodes(positioned);
         setEdges(rawEdges);
       }
     },
-    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, showEdgeLabels, layoutDir, canEdit, linkTypeOptions, setNodes, setEdges]
+    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, setNodes, setEdges]
   );
 
   useEffect(() => {
     loadTopology(false).catch(() => {});
   }, [loadTopology]);
 
-  // Compute focus/spotlight visual state & IP visibility flag
+  // Compute focus/spotlight visual state, IP visibility flag, and live edge styles
   const { displayNodes, displayEdges } = useMemo(() => {
+    const styledEdges = edges.map((e) =>
+      styleEdge(e, showEdgeLabels, layoutDir, canEdit, linkTypeOptions)
+    );
     if (!focusNodeId) {
       return {
         displayNodes: nodes.map((n) =>
           n.type === 'deviceNode' ? { ...n, data: { ...n.data, _showIps: showIps } } : n
         ),
-        displayEdges: edges,
+        displayEdges: styledEdges,
       };
     }
     const neighborIds = new Set<string>([focusNodeId]);
     const connectedEdgeIds = new Set<string>();
-    edges.forEach((e) => {
+    styledEdges.forEach((e) => {
       if (e.source === focusNodeId || e.target === focusNodeId) {
         neighborIds.add(e.source);
         neighborIds.add(e.target);
@@ -411,7 +440,7 @@ const TopologyCanvasInner: React.FC = () => {
         },
       };
     });
-    const dEdges = edges.map((e) => ({
+    const dEdges = styledEdges.map((e) => ({
       ...e,
       style: {
         ...e.style,
@@ -419,7 +448,7 @@ const TopologyCanvasInner: React.FC = () => {
       },
     }));
     return { displayNodes: dNodes, displayEdges: dEdges };
-  }, [nodes, edges, focusNodeId, showIps]);
+  }, [nodes, edges, focusNodeId, showIps, showEdgeLabels, layoutDir, canEdit, linkTypeOptions]);
 
   const searchMatches = useMemo(() => {
     const q = canvasSearch.trim().toLowerCase();
@@ -523,6 +552,8 @@ const TopologyCanvasInner: React.FC = () => {
           return { node_id: n.id, x: updated.position.x, y: updated.position.y };
         });
         await api.put('/topology/layout', { mode, scope_key: scopeKey, positions }).catch(() => {});
+        setHasSavedLayout(true);
+        setLayoutPreset('CUSTOM');
       }
     },
     [canEdit, mode, scopeKey]
@@ -629,14 +660,17 @@ const TopologyCanvasInner: React.FC = () => {
         }
       }
 
-      const movedNodes: Node[] = [];
+      const movedNodes: Node[] = selectedAlignableNodes
+        .map((n) => {
+          const pos = newPosMap.get(n.id);
+          return pos ? { ...n, position: pos } : null;
+        })
+        .filter((n): n is Node => n !== null);
+
       setNodes((curr) =>
         curr.map((n) => {
           const pos = newPosMap.get(n.id);
-          if (!pos) return n;
-          const updated = { ...n, position: pos };
-          movedNodes.push(updated);
-          return updated;
+          return pos ? { ...n, position: pos } : n;
         })
       );
 
@@ -647,21 +681,51 @@ const TopologyCanvasInner: React.FC = () => {
     [selectedAlignableNodes, setNodes, persistMovedNodes]
   );
 
+  const persistDeviceColor = useCallback((deviceId: number, color: string | null, debounce = false) => {
+    const existing = colorTimersRef.current.get(deviceId);
+    if (existing) window.clearTimeout(existing);
+
+    const save = () => {
+      colorTimersRef.current.delete(deviceId);
+      api.put(`/devices/${deviceId}`, { color }).catch(() => {});
+    };
+
+    if (debounce) {
+      const t = window.setTimeout(save, 250);
+      colorTimersRef.current.set(deviceId, t);
+    } else {
+      save();
+    }
+  }, []);
+
+  const handleDeviceColorChange = useCallback(
+    (deviceId: number, color: string | null, debounce = false) => {
+      if (!canEdit) return;
+      const nodeId = `device-${deviceId}`;
+      setNodes((curr) =>
+        curr.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, color } } : n))
+      );
+      setSelectedNode((curr) =>
+        curr && curr.id === nodeId ? { ...curr, data: { ...curr.data, color } } : curr
+      );
+      persistDeviceColor(deviceId, color, debounce);
+    },
+    [canEdit, setNodes, persistDeviceColor]
+  );
+
   const handleBatchColor = useCallback(
-    async (color: string | null) => {
+    (color: string | null, closeMenu = true, debounce = false) => {
       if (!canEdit || selectedDeviceNodes.length === 0) return;
       const targetIds = new Set(selectedDeviceNodes.map((n) => n.id));
       setNodes((curr) =>
         curr.map((n) => (targetIds.has(n.id) ? { ...n, data: { ...n.data, color } } : n))
       );
-      setBatchColorOpen(false);
-      await Promise.all(
-        selectedDeviceNodes.map((n) =>
-          api.put(`/devices/${n.data.device_id}`, { color }).catch(() => {})
-        )
-      );
+      if (closeMenu) setBatchColorOpen(false);
+      selectedDeviceNodes.forEach((n) => {
+        persistDeviceColor(Number(n.data.device_id), color, debounce);
+      });
     },
-    [canEdit, selectedDeviceNodes, setNodes]
+    [canEdit, selectedDeviceNodes, setNodes, persistDeviceColor]
   );
 
   const handleSaveLayout = async () => {
@@ -674,6 +738,8 @@ const TopologyCanvasInner: React.FC = () => {
         scope_key: scopeKey,
         positions: deviceOrGroupNodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
       });
+      setHasSavedLayout(true);
+      setLayoutPreset('CUSTOM');
     } finally {
       setSaving(false);
     }
@@ -683,12 +749,21 @@ const TopologyCanvasInner: React.FC = () => {
     if (scopeKey && canEdit) {
       await api.del(`/topology/layout?mode=${mode}&scope_key=${encodeURIComponent(scopeKey)}`);
     }
-    await loadTopology(true);
+    setHasSavedLayout(false);
+    setLayoutPreset(layoutDirRef.current);
+    await loadTopology(true, undefined, layoutDirRef.current);
   };
 
-  const handleDirectionChange = async (dir: LayoutDirection) => {
-    setLayoutDir(dir);
-    await loadTopology(true, undefined, dir);
+  const handleDirectionChange = async (preset: 'CUSTOM' | LayoutDirection) => {
+    if (preset === 'CUSTOM') {
+      setLayoutPreset('CUSTOM');
+      await loadTopology(false);
+      return;
+    }
+    setLayoutPreset(preset);
+    setLayoutDir(preset);
+    layoutDirRef.current = preset;
+    await loadTopology(true, undefined, preset);
   };
 
   const handleLoadSavedView = async (viewId: string) => {
@@ -786,17 +861,28 @@ const TopologyCanvasInner: React.FC = () => {
           <div className="inline-flex rounded-lg border bg-[var(--surface)] p-0.5 text-xs">
             {(
               [
+                ['CUSTOM', 'Custom'],
                 ['DOWN', 'Top-Down'],
                 ['RIGHT', 'Left-Right'],
                 ['COMPACT', 'Compact'],
-              ] as [LayoutDirection, string][]
-            ).map(([dir, label]) => (
+              ] as ['CUSTOM' | LayoutDirection, string][]
+            ).map(([preset, label]) => (
               <button
-                key={dir}
-                onClick={() => handleDirectionChange(dir)}
+                key={preset}
+                onClick={() => handleDirectionChange(preset)}
+                disabled={preset === 'CUSTOM' && !hasSavedLayout}
+                title={
+                  preset === 'CUSTOM'
+                    ? hasSavedLayout
+                      ? 'Restore your custom arranged layout'
+                      : 'Drag nodes or click Save to create a custom layout'
+                    : `Auto-layout ${label}`
+                }
                 className={`px-2 py-1.5 rounded-md font-medium transition-colors ${
-                  layoutDir === dir ? 'bg-[var(--surface-2)] text-[var(--fg)]' : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                }`}
+                  layoutPreset === preset
+                    ? 'bg-[var(--surface-2)] text-[var(--fg)]'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                } disabled:opacity-40 disabled:cursor-not-allowed`}
               >
                 {label}
               </button>
@@ -1076,7 +1162,7 @@ const TopologyCanvasInner: React.FC = () => {
                       <input
                         type="color"
                         defaultValue="#6366f1"
-                        onChange={(e) => handleBatchColor(e.target.value)}
+                        onChange={(e) => handleBatchColor(e.target.value, false, true)}
                         className="w-6 h-6 rounded border bg-transparent cursor-pointer"
                         title="Custom hex color"
                       />
@@ -1187,6 +1273,7 @@ const TopologyCanvasInner: React.FC = () => {
         canEdit={canEdit}
         onClose={() => { setSelectedNode(null); setSelectedEdge(null); }}
         onFocusNode={(nid) => setFocusNodeId((curr) => (curr === nid ? null : nid))}
+        onDeviceColorChange={handleDeviceColorChange}
         onMutated={async () => {
           await loadMeta();
           await reloadPreservingPositions();
@@ -1240,9 +1327,16 @@ const TopologyCanvasInner: React.FC = () => {
         open={linkStylesOpen}
         options={linkTypeOptions}
         canEdit={canEdit}
-        onChanged={async () => {
+        onPreviewOption={(optionId, patch) => {
+          setLinkTypeOptions((curr) =>
+            curr.map((o) => (o.id === optionId ? { ...o, ...patch } : o))
+          );
+        }}
+        onChanged={async (reloadGraph = false) => {
           await loadMeta();
-          await reloadPreservingPositions();
+          if (reloadGraph) {
+            await reloadPreservingPositions();
+          }
         }}
         onClose={() => setLinkStylesOpen(false)}
       />

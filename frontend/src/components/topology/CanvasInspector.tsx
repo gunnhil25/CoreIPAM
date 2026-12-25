@@ -16,6 +16,7 @@ interface CanvasInspectorProps {
   canEdit: boolean;
   onClose: () => void;
   onFocusNode: (nodeId: string) => void;
+  onDeviceColorChange: (deviceId: number, color: string | null, debounce?: boolean) => void;
   onMutated: () => Promise<void>;
 }
 
@@ -29,6 +30,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   canEdit,
   onClose,
   onFocusNode,
+  onDeviceColorChange,
   onMutated,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -109,16 +111,11 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
     }
   };
 
-  const handleQuickColorChange = async (color: string | null) => {
+  const handleQuickColorChange = (color: string | null, debounce = false) => {
     if (!selectedNode?.data?.device_id || !canEdit) return;
     setDevColor(color || '');
     setError('');
-    try {
-      await api.put(`/devices/${selectedNode.data.device_id}`, { color });
-      await onMutated();
-    } catch (err: any) {
-      setError(err.message);
-    }
+    onDeviceColorChange(Number(selectedNode.data.device_id), color, debounce);
   };
 
   const handleDeleteDevice = async () => {
@@ -279,14 +276,14 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                     />
                   ))}
                   <label
-                    className="w-5 h-5 rounded-full border border-dashed border-[var(--fg-muted)]/60 flex items-center justify-center cursor-pointer overflow-hidden hover:border-indigo-400"
+                    className="relative w-5 h-5 rounded-full border border-dashed border-[var(--fg-muted)]/60 flex items-center justify-center cursor-pointer overflow-hidden hover:border-indigo-400"
                     title="Pick custom hex color"
                   >
                     <input
                       type="color"
                       value={devColor || '#6366f1'}
-                      onChange={(e) => handleQuickColorChange(e.target.value)}
-                      className="w-8 h-8 cursor-pointer opacity-0 absolute"
+                      onChange={(e) => handleQuickColorChange(e.target.value, true)}
+                      className="w-8 h-8 cursor-pointer opacity-0 absolute inset-0"
                     />
                     <span
                       className="w-3 h-3 rounded-full"

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { AnnotationKind, DeviceRole, DeviceRoleOption, LineStyle, LinkType, OptionItem, Site, TopologyMode, TopologyView, VLAN } from '../../types';
@@ -419,9 +419,10 @@ export const LinkStylesModal: React.FC<{
   open: boolean;
   options: OptionItem[];
   canEdit: boolean;
-  onChanged: () => Promise<void>;
+  onPreviewOption: (optionId: number, patch: { color?: string; line_style?: LineStyle }) => void;
+  onChanged: (reloadGraph?: boolean) => Promise<void>;
   onClose: () => void;
-}> = ({ open, options, canEdit, onChanged, onClose }) => {
+}> = ({ open, options, canEdit, onPreviewOption, onChanged, onClose }) => {
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('#6366f1');
   const [newStyle, setNewStyle] = useState<LineStyle>('solid');
@@ -430,18 +431,45 @@ export const LinkStylesModal: React.FC<{
   const [editColor, setEditColor] = useState('#6366f1');
   const [editStyle, setEditStyle] = useState<LineStyle>('solid');
   const [error, setError] = useState('');
+  const debounceTimersRef = useRef<Map<number, number>>(new Map());
 
-  const handleUpdate = async (
+  useEffect(() => {
+    const timers = debounceTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  const handleUpdate = (
     opt: OptionItem,
-    patch: { name?: string; color?: string; line_style?: LineStyle }
+    patch: { name?: string; color?: string; line_style?: LineStyle },
+    debounce = false
   ) => {
     if (!canEdit) return;
     setError('');
-    try {
-      await api.put(`/options/${opt.id}`, patch);
-      await onChanged();
-    } catch (err: any) {
-      setError(err.message);
+    onPreviewOption(opt.id, { color: patch.color, line_style: patch.line_style });
+
+    const commit = async () => {
+      try {
+        await api.put(`/options/${opt.id}`, patch);
+        await onChanged(false);
+      } catch (err: any) {
+        setError(err.message);
+      }
+    };
+
+    const existingTimer = debounceTimersRef.current.get(opt.id);
+    if (existingTimer) window.clearTimeout(existingTimer);
+
+    if (debounce) {
+      const timer = window.setTimeout(() => {
+        debounceTimersRef.current.delete(opt.id);
+        commit();
+      }, 250);
+      debounceTimersRef.current.set(opt.id, timer);
+    } else {
+      commit();
     }
   };
 
@@ -458,13 +486,14 @@ export const LinkStylesModal: React.FC<{
     if (!canEdit || !editName.trim()) return;
     setError('');
     try {
+      const renamed = editName.trim() !== opt.name;
       await api.put(`/options/${opt.id}`, {
         name: editName.trim(),
         color: editColor,
         line_style: editStyle,
       });
       setEditingId(null);
-      await onChanged();
+      await onChanged(renamed);
     } catch (err: any) {
       setError(err.message);
     }
@@ -477,7 +506,7 @@ export const LinkStylesModal: React.FC<{
     try {
       await api.del(`/options/${opt.id}`);
       if (editingId === opt.id) setEditingId(null);
-      await onChanged();
+      await onChanged(false);
     } catch (err: any) {
       setError(err.message);
     }
@@ -495,7 +524,7 @@ export const LinkStylesModal: React.FC<{
         line_style: newStyle,
       });
       setNewName('');
-      await onChanged();
+      await onChanged(false);
     } catch (err: any) {
       setError(err.message);
     }
@@ -598,7 +627,7 @@ export const LinkStylesModal: React.FC<{
                       onChange={(e) =>
                         isEditing
                           ? setEditColor(e.target.value)
-                          : handleUpdate(opt, { color: e.target.value, line_style: vis.lineStyle })
+                          : handleUpdate(opt, { color: e.target.value, line_style: vis.lineStyle }, true)
                       }
                       className="h-6 w-7 rounded border bg-transparent cursor-pointer disabled:opacity-50"
                       title={`Color for ${opt.name}`}
