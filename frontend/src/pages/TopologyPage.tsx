@@ -29,6 +29,7 @@ import {
   MousePointer2,
   Palette,
   Plus,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Save,
@@ -36,6 +37,7 @@ import {
   SlidersHorizontal,
   SquareDashed,
   StickyNote,
+  Undo2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -64,6 +66,81 @@ import {
 } from '../components/topology/CanvasModals';
 
 const elk = new ELK();
+
+const MAX_UNDO_HISTORY = 50;
+
+type NodeGeometrySnapshot = {
+  id: string;
+  position: { x: number; y: number };
+  width?: number;
+  height?: number;
+  annotationId?: number;
+  isAnnotation: boolean;
+};
+
+type CanvasHistoryEntry =
+  | {
+      kind: 'positions';
+      label: string;
+      before: NodeGeometrySnapshot[];
+      after: NodeGeometrySnapshot[];
+      beforePreset?: 'CUSTOM' | LayoutDirection;
+      afterPreset?: 'CUSTOM' | LayoutDirection;
+    }
+  | {
+      kind: 'device_colors';
+      label: string;
+      before: Array<{ deviceId: number; color: string | null }>;
+      after: Array<{ deviceId: number; color: string | null }>;
+    }
+  | {
+      kind: 'edge_reconnect';
+      label: string;
+      linkId: number;
+      edgeId: string;
+      before: {
+        source: string;
+        target: string;
+        sourceDeviceId: number;
+        targetDeviceId: number;
+        sourceHandle: string | null;
+        targetHandle: string | null;
+      };
+      after: {
+        source: string;
+        target: string;
+        sourceDeviceId: number;
+        targetDeviceId: number;
+        sourceHandle: string | null;
+        targetHandle: string | null;
+      };
+    };
+
+function captureNodeGeometry(nodeList: Node[]): NodeGeometrySnapshot[] {
+  return nodeList.map((n) => {
+    const isAnnotation = n.type === 'zoneNode' || n.type === 'noteNode';
+    const width =
+      typeof n.measured?.width === 'number'
+        ? n.measured.width
+        : typeof n.style?.width === 'number'
+        ? n.style.width
+        : undefined;
+    const height =
+      typeof n.measured?.height === 'number'
+        ? n.measured.height
+        : typeof n.style?.height === 'number'
+        ? n.style.height
+        : undefined;
+    return {
+      id: n.id,
+      position: { x: n.position.x, y: n.position.y },
+      width,
+      height,
+      annotationId: isAnnotation && n.data?.annotation_id ? Number(n.data.annotation_id) : undefined,
+      isAnnotation,
+    };
+  });
+}
 
 function styleEdge(
   e: Edge,
@@ -243,16 +320,41 @@ const TopologyCanvasInner: React.FC = () => {
   const [selectedEdge, setSelectedEdge] = useState<Edge | null>(null);
   const [saving, setSaving] = useState(false);
   const [batchColorOpen, setBatchColorOpen] = useState(false);
+  const [undoStack, setUndoStack] = useState<CanvasHistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<CanvasHistoryEntry[]>([]);
+  const [undoBusy, setUndoBusy] = useState(false);
   const loadSeqRef = useRef(0);
   const colorTimersRef = useRef<Map<number, number>>(new Map());
+  const dragStartSnapshotRef = useRef<{
+    nodes: Map<string, NodeGeometrySnapshot>;
+    preset: 'CUSTOM' | LayoutDirection;
+  } | null>(null);
+  const pendingColorUndoRef = useRef<Map<number, string | null>>(new Map());
+  const pendingColorAfterRef = useRef<Map<number, string | null>>(new Map());
+  const colorUndoFlushTimerRef = useRef<number | null>(null);
+
+  const pushHistory = useCallback((entry: CanvasHistoryEntry) => {
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), entry]);
+    setRedoStack([]);
+  }, []);
 
   useEffect(() => {
     const timers = colorTimersRef.current;
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
       timers.clear();
+      if (colorUndoFlushTimerRef.current) {
+        window.clearTimeout(colorUndoFlushTimerRef.current);
+      }
     };
   }, []);
+
+  // Clear undo/redo history when switching scope (mode or server-side filters)
+  useEffect(() => {
+    setUndoStack([]);
+    setRedoStack([]);
+    dragStartSnapshotRef.current = null;
+  }, [mode, siteId, vlanId, role]);
 
   // Modals
   const [connectPair, setConnectPair] = useState<{
@@ -296,7 +398,7 @@ const TopologyCanvasInner: React.FC = () => {
       forceAutoLayout = false,
       overridePositions?: Record<string, { x: number; y: number }>,
       overrideDir?: LayoutDirection
-    ) => {
+    ): Promise<Node[] | null> => {
       const seq = ++loadSeqRef.current;
       const params = new URLSearchParams({ mode });
       if (siteId) params.set('site_id', siteId);
@@ -304,7 +406,7 @@ const TopologyCanvasInner: React.FC = () => {
       if (role) params.set('role', role);
 
       const res = await api.get<TopologyResponse>(`/topology?${params.toString()}`);
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current) return null;
       setScopeKey(res.scope_key);
       setHasSavedLayout(res.has_saved_layout);
       const effectiveDir = overrideDir || layoutDirRef.current;
@@ -348,7 +450,7 @@ const TopologyCanvasInner: React.FC = () => {
         let fallbackMap = new Map<string, { x: number; y: number }>();
         if (missingNodes.length > 0) {
           const positionedAll = await layoutWithElk(combined, rawEdges, effectiveDir);
-          if (seq !== loadSeqRef.current) return;
+          if (seq !== loadSeqRef.current) return null;
           positionedAll.forEach((n) => fallbackMap.set(n.id, n.position));
         }
         const applied = combined.map((n) => {
@@ -360,7 +462,7 @@ const TopologyCanvasInner: React.FC = () => {
         });
         setNodes(applied);
         setEdges(rawEdges);
-        return;
+        return applied;
       }
 
       if (res.has_saved_layout && !forceAutoLayout) {
@@ -375,25 +477,28 @@ const TopologyCanvasInner: React.FC = () => {
         );
         if (unsaved.length > 0 && unsaved.length < rawNodes.length) {
           const positionedAll = await layoutWithElk(combined, rawEdges, effectiveDir);
-          if (seq !== loadSeqRef.current) return;
+          if (seq !== loadSeqRef.current) return null;
           const posById = new Map(positionedAll.map((n) => [n.id, n.position]));
-          setNodes(
-            combined.map((n) =>
-              n.position.x === 0 && n.position.y === 0 && posById.has(n.id)
-                ? { ...n, position: posById.get(n.id)! }
-                : n
-            )
+          const merged = combined.map((n) =>
+            n.position.x === 0 && n.position.y === 0 && posById.has(n.id)
+              ? { ...n, position: posById.get(n.id)! }
+              : n
           );
+          setNodes(merged);
+          setEdges(rawEdges);
+          return merged;
         } else {
           setNodes(combined);
+          setEdges(rawEdges);
+          return combined;
         }
-        setEdges(rawEdges);
       } else {
         setLayoutPreset(effectiveDir);
         const positioned = await layoutWithElk(combined, rawEdges, effectiveDir);
-        if (seq !== loadSeqRef.current) return;
+        if (seq !== loadSeqRef.current) return null;
         setNodes(positioned);
         setEdges(rawEdges);
+        return positioned;
       }
     },
     [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, setNodes, setEdges]
@@ -507,20 +612,52 @@ const TopologyCanvasInner: React.FC = () => {
       const srcNode = nodesRef.current.find((n) => n.id === newConnection.source);
       const dstNode = nodesRef.current.find((n) => n.id === newConnection.target);
       if (srcNode?.data?.kind !== 'device' || dstNode?.data?.kind !== 'device') return;
+      const oldSrcNode = nodesRef.current.find((n) => n.id === oldEdge.source);
+      const oldDstNode = nodesRef.current.find((n) => n.id === oldEdge.target);
+
+      const linkId = Number(oldEdge.data.link_id);
+      const nextSourceDeviceId = Number(srcNode.data.device_id);
+      const nextTargetDeviceId = Number(dstNode.data.device_id);
+      const nextSourceHandle = newConnection.sourceHandle || null;
+      const nextTargetHandle = newConnection.targetHandle || null;
 
       setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
       try {
-        await api.put(`/links/${oldEdge.data.link_id}`, {
-          source_device_id: Number(srcNode.data.device_id),
-          target_device_id: Number(dstNode.data.device_id),
-          source_handle: newConnection.sourceHandle || null,
-          target_handle: newConnection.targetHandle || null,
+        await api.put(`/links/${linkId}`, {
+          source_device_id: nextSourceDeviceId,
+          target_device_id: nextTargetDeviceId,
+          source_handle: nextSourceHandle,
+          target_handle: nextTargetHandle,
         });
+        if (oldSrcNode?.data?.device_id && oldDstNode?.data?.device_id) {
+          pushHistory({
+            kind: 'edge_reconnect',
+            label: 'Reconnect link',
+            linkId,
+            edgeId: oldEdge.id,
+            before: {
+              source: oldEdge.source,
+              target: oldEdge.target,
+              sourceDeviceId: Number(oldSrcNode.data.device_id),
+              targetDeviceId: Number(oldDstNode.data.device_id),
+              sourceHandle: oldEdge.sourceHandle || null,
+              targetHandle: oldEdge.targetHandle || null,
+            },
+            after: {
+              source: newConnection.source,
+              target: newConnection.target,
+              sourceDeviceId: nextSourceDeviceId,
+              targetDeviceId: nextTargetDeviceId,
+              sourceHandle: nextSourceHandle,
+              targetHandle: nextTargetHandle,
+            },
+          });
+        }
       } catch {
         await reloadPreservingPositions();
       }
     },
-    [canEdit, setEdges, reloadPreservingPositions]
+    [canEdit, setEdges, reloadPreservingPositions, pushHistory]
   );
 
   const persistMovedNodes = useCallback(
@@ -559,18 +696,66 @@ const TopologyCanvasInner: React.FC = () => {
     [canEdit, mode, scopeKey]
   );
 
+  const handleDragStartCapture = useCallback(() => {
+    if (!canEdit) return;
+    const map = new Map<string, NodeGeometrySnapshot>();
+    captureNodeGeometry(nodesRef.current).forEach((s) => map.set(s.id, s));
+    dragStartSnapshotRef.current = { nodes: map, preset: layoutPreset };
+  }, [canEdit, layoutPreset]);
+
+  const recordDragHistory = useCallback(
+    (movedNodes: Node[]) => {
+      const start = dragStartSnapshotRef.current;
+      dragStartSnapshotRef.current = null;
+      if (!start || movedNodes.length === 0) return;
+
+      const afterSnaps = captureNodeGeometry(movedNodes);
+      const beforeSnaps: NodeGeometrySnapshot[] = [];
+      const changedAfter: NodeGeometrySnapshot[] = [];
+
+      for (const after of afterSnaps) {
+        const before = start.nodes.get(after.id);
+        if (!before) continue;
+        const moved =
+          Math.abs(before.position.x - after.position.x) > 0.5 ||
+          Math.abs(before.position.y - after.position.y) > 0.5 ||
+          before.width !== after.width ||
+          before.height !== after.height;
+        if (moved) {
+          beforeSnaps.push(before);
+          changedAfter.push(after);
+        }
+      }
+
+      if (beforeSnaps.length > 0) {
+        pushHistory({
+          kind: 'positions',
+          label: beforeSnaps.length > 1 ? `Move ${beforeSnaps.length} items` : 'Move item',
+          before: beforeSnaps,
+          after: changedAfter,
+          beforePreset: start.preset,
+          afterPreset: 'CUSTOM',
+        });
+      }
+    },
+    [pushHistory]
+  );
+
   const handleNodeDragStop = useCallback(
     async (_: any, node: Node, draggedNodes: Node[]) => {
-      await persistMovedNodes(draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node]);
+      const moved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      recordDragHistory(moved);
+      await persistMovedNodes(moved);
     },
-    [persistMovedNodes]
+    [persistMovedNodes, recordDragHistory]
   );
 
   const handleSelectionDragStop = useCallback(
     async (_: any, draggedNodes: Node[]) => {
+      recordDragHistory(draggedNodes);
       await persistMovedNodes(draggedNodes);
     },
-    [persistMovedNodes]
+    [persistMovedNodes, recordDragHistory]
   );
 
   const selectedAlignableNodes = useMemo(
@@ -660,6 +845,9 @@ const TopologyCanvasInner: React.FC = () => {
         }
       }
 
+      const beforeSnaps = captureNodeGeometry(selectedAlignableNodes);
+      const beforePreset = layoutPreset;
+
       const movedNodes: Node[] = selectedAlignableNodes
         .map((n) => {
           const pos = newPosMap.get(n.id);
@@ -675,10 +863,72 @@ const TopologyCanvasInner: React.FC = () => {
       );
 
       if (movedNodes.length > 0) {
+        pushHistory({
+          kind: 'positions',
+          label: `Align ${movedNodes.length} cards`,
+          before: beforeSnaps,
+          after: captureNodeGeometry(movedNodes),
+          beforePreset,
+          afterPreset: 'CUSTOM',
+        });
         await persistMovedNodes(movedNodes);
       }
     },
-    [selectedAlignableNodes, setNodes, persistMovedNodes]
+    [selectedAlignableNodes, setNodes, persistMovedNodes, layoutPreset, pushHistory]
+  );
+
+  const flushPendingColorHistory = useCallback(() => {
+    if (colorUndoFlushTimerRef.current) {
+      window.clearTimeout(colorUndoFlushTimerRef.current);
+      colorUndoFlushTimerRef.current = null;
+    }
+    const beforeEntries: Array<{ deviceId: number; color: string | null }> = [];
+    const afterEntries: Array<{ deviceId: number; color: string | null }> = [];
+    pendingColorUndoRef.current.forEach((beforeColor, deviceId) => {
+      const afterColor = pendingColorAfterRef.current.get(deviceId) ?? null;
+      if (beforeColor !== afterColor) {
+        beforeEntries.push({ deviceId, color: beforeColor });
+        afterEntries.push({ deviceId, color: afterColor });
+      }
+    });
+    pendingColorUndoRef.current.clear();
+    pendingColorAfterRef.current.clear();
+    if (beforeEntries.length > 0) {
+      pushHistory({
+        kind: 'device_colors',
+        label: beforeEntries.length > 1 ? `Recolor ${beforeEntries.length} cards` : 'Change card color',
+        before: beforeEntries,
+        after: afterEntries,
+      });
+    }
+  }, [pushHistory]);
+
+  const scheduleColorHistory = useCallback(
+    (changes: Array<{ deviceId: number; before: string | null; after: string | null }>, debounce: boolean) => {
+      if (debounce) {
+        changes.forEach(({ deviceId, before, after }) => {
+          if (!pendingColorUndoRef.current.has(deviceId)) {
+            pendingColorUndoRef.current.set(deviceId, before);
+          }
+          pendingColorAfterRef.current.set(deviceId, after);
+        });
+        if (colorUndoFlushTimerRef.current) {
+          window.clearTimeout(colorUndoFlushTimerRef.current);
+        }
+        colorUndoFlushTimerRef.current = window.setTimeout(flushPendingColorHistory, 350);
+      } else {
+        const diff = changes.filter((c) => c.before !== c.after);
+        if (diff.length > 0) {
+          pushHistory({
+            kind: 'device_colors',
+            label: diff.length > 1 ? `Recolor ${diff.length} cards` : 'Change card color',
+            before: diff.map((c) => ({ deviceId: c.deviceId, color: c.before })),
+            after: diff.map((c) => ({ deviceId: c.deviceId, color: c.after })),
+          });
+        }
+      }
+    },
+    [flushPendingColorHistory, pushHistory]
   );
 
   const persistDeviceColor = useCallback((deviceId: number, color: string | null, debounce = false) => {
@@ -702,6 +952,9 @@ const TopologyCanvasInner: React.FC = () => {
     (deviceId: number, color: string | null, debounce = false) => {
       if (!canEdit) return;
       const nodeId = `device-${deviceId}`;
+      const existingNode = nodesRef.current.find((n) => n.id === nodeId);
+      const prevColor = existingNode?.data?.color ? String(existingNode.data.color) : null;
+      scheduleColorHistory([{ deviceId, before: prevColor, after: color }], debounce);
       setNodes((curr) =>
         curr.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, color } } : n))
       );
@@ -710,13 +963,19 @@ const TopologyCanvasInner: React.FC = () => {
       );
       persistDeviceColor(deviceId, color, debounce);
     },
-    [canEdit, setNodes, persistDeviceColor]
+    [canEdit, setNodes, persistDeviceColor, scheduleColorHistory]
   );
 
   const handleBatchColor = useCallback(
     (color: string | null, closeMenu = true, debounce = false) => {
       if (!canEdit || selectedDeviceNodes.length === 0) return;
       const targetIds = new Set(selectedDeviceNodes.map((n) => n.id));
+      const changes = selectedDeviceNodes.map((n) => ({
+        deviceId: Number(n.data.device_id),
+        before: n.data?.color ? String(n.data.color) : null,
+        after: color,
+      }));
+      scheduleColorHistory(changes, debounce);
       setNodes((curr) =>
         curr.map((n) => (targetIds.has(n.id) ? { ...n, data: { ...n.data, color } } : n))
       );
@@ -725,8 +984,182 @@ const TopologyCanvasInner: React.FC = () => {
         persistDeviceColor(Number(n.data.device_id), color, debounce);
       });
     },
-    [canEdit, selectedDeviceNodes, setNodes, persistDeviceColor]
+    [canEdit, selectedDeviceNodes, setNodes, persistDeviceColor, scheduleColorHistory]
   );
+
+  const applyHistoryEntry = useCallback(
+    async (entry: CanvasHistoryEntry, direction: 'undo' | 'redo') => {
+      setUndoBusy(true);
+      try {
+        if (entry.kind === 'positions') {
+          const targetSnaps = direction === 'undo' ? entry.before : entry.after;
+          const snapMap = new Map(targetSnaps.map((s) => [s.id, s]));
+          const updatedNodes = nodesRef.current.map((n) => {
+            const snap = snapMap.get(n.id);
+            if (!snap) return n;
+            return {
+              ...n,
+              position: { x: snap.position.x, y: snap.position.y },
+              ...(snap.isAnnotation && snap.width && snap.height
+                ? { style: { ...n.style, width: snap.width, height: snap.height } }
+                : {}),
+            };
+          });
+          setNodes(updatedNodes);
+
+          const targetPreset = direction === 'undo' ? entry.beforePreset : entry.afterPreset;
+          if (targetPreset) {
+            setLayoutPreset(targetPreset);
+            if (targetPreset !== 'CUSTOM') {
+              setLayoutDir(targetPreset);
+              layoutDirRef.current = targetPreset;
+            }
+          }
+
+          if (canEdit) {
+            for (const snap of targetSnaps) {
+              if (snap.isAnnotation && snap.annotationId) {
+                await api
+                  .put(`/topology/annotations/${snap.annotationId}`, {
+                    x: snap.position.x,
+                    y: snap.position.y,
+                    ...(snap.width ? { width: snap.width } : {}),
+                    ...(snap.height ? { height: snap.height } : {}),
+                  })
+                  .catch(() => {});
+              }
+            }
+            const hasLayoutNodes = targetSnaps.some((s) => !s.isAnnotation);
+            if (hasLayoutNodes && scopeKey) {
+              const deviceOrGroupNodes = updatedNodes.filter(
+                (n) => n.type !== 'zoneNode' && n.type !== 'noteNode'
+              );
+              await api
+                .put('/topology/layout', {
+                  mode,
+                  scope_key: scopeKey,
+                  positions: deviceOrGroupNodes.map((n) => ({
+                    node_id: n.id,
+                    x: n.position.x,
+                    y: n.position.y,
+                  })),
+                })
+                .catch(() => {});
+              setHasSavedLayout(true);
+            }
+          }
+        } else if (entry.kind === 'device_colors') {
+          const targets = direction === 'undo' ? entry.before : entry.after;
+          const colorByNodeId = new Map(targets.map((t) => [`device-${t.deviceId}`, t.color]));
+          setNodes((curr) =>
+            curr.map((n) =>
+              colorByNodeId.has(n.id)
+                ? { ...n, data: { ...n.data, color: colorByNodeId.get(n.id) ?? null } }
+                : n
+            )
+          );
+          setSelectedNode((curr) =>
+            curr && colorByNodeId.has(curr.id)
+              ? { ...curr, data: { ...curr.data, color: colorByNodeId.get(curr.id) ?? null } }
+              : curr
+          );
+          if (canEdit) {
+            await Promise.all(
+              targets.map((t) => api.put(`/devices/${t.deviceId}`, { color: t.color }).catch(() => {}))
+            );
+          }
+        } else if (entry.kind === 'edge_reconnect') {
+          const target = direction === 'undo' ? entry.before : entry.after;
+          setEdges((els) =>
+            els.map((e) =>
+              e.id === entry.edgeId
+                ? {
+                    ...e,
+                    source: target.source,
+                    target: target.target,
+                    sourceHandle: target.sourceHandle,
+                    targetHandle: target.targetHandle,
+                  }
+                : e
+            )
+          );
+          if (canEdit) {
+            await api
+              .put(`/links/${entry.linkId}`, {
+                source_device_id: target.sourceDeviceId,
+                target_device_id: target.targetDeviceId,
+                source_handle: target.sourceHandle,
+                target_handle: target.targetHandle,
+              })
+              .catch(() => {});
+          }
+        }
+      } finally {
+        setUndoBusy(false);
+      }
+    },
+    [canEdit, mode, scopeKey, setEdges, setNodes]
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (!canEdit || undoBusy || undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), entry]);
+    await applyHistoryEntry(entry, 'undo');
+  }, [canEdit, undoBusy, undoStack, applyHistoryEntry]);
+
+  const handleRedo = useCallback(async () => {
+    if (!canEdit || undoBusy || redoStack.length === 0) return;
+    const entry = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), entry]);
+    await applyHistoryEntry(entry, 'redo');
+  }, [canEdit, undoBusy, redoStack, applyHistoryEntry]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!canEdit) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (connectPair || addDeviceOpen || addAnnKind || saveViewOpen || linkStylesOpen) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          if (undoStack.length > 0) {
+            e.preventDefault();
+            handleUndo().catch(() => {});
+          }
+        } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+          if (redoStack.length > 0) {
+            e.preventDefault();
+            handleRedo().catch(() => {});
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    canEdit,
+    connectPair,
+    addDeviceOpen,
+    addAnnKind,
+    saveViewOpen,
+    linkStylesOpen,
+    undoStack.length,
+    redoStack.length,
+    handleUndo,
+    handleRedo,
+  ]);
 
   const handleSaveLayout = async () => {
     if (!scopeKey) return;
@@ -746,24 +1179,68 @@ const TopologyCanvasInner: React.FC = () => {
   };
 
   const handleResetLayout = async () => {
+    const beforeSnaps = captureNodeGeometry(
+      nodesRef.current.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode')
+    );
+    const beforePreset = layoutPreset;
     if (scopeKey && canEdit) {
       await api.del(`/topology/layout?mode=${mode}&scope_key=${encodeURIComponent(scopeKey)}`);
     }
     setHasSavedLayout(false);
     setLayoutPreset(layoutDirRef.current);
-    await loadTopology(true, undefined, layoutDirRef.current);
+    const nextNodes = await loadTopology(true, undefined, layoutDirRef.current);
+    if (nextNodes && beforeSnaps.length > 0) {
+      pushHistory({
+        kind: 'positions',
+        label: 'Reset auto-layout',
+        before: beforeSnaps,
+        after: captureNodeGeometry(
+          nextNodes.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode')
+        ),
+        beforePreset,
+        afterPreset: layoutDirRef.current,
+      });
+    }
   };
 
   const handleDirectionChange = async (preset: 'CUSTOM' | LayoutDirection) => {
+    const beforeSnaps = captureNodeGeometry(
+      nodesRef.current.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode')
+    );
+    const beforePreset = layoutPreset;
     if (preset === 'CUSTOM') {
       setLayoutPreset('CUSTOM');
-      await loadTopology(false);
+      const nextNodes = await loadTopology(false);
+      if (nextNodes && beforeSnaps.length > 0) {
+        pushHistory({
+          kind: 'positions',
+          label: 'Switch to custom layout',
+          before: beforeSnaps,
+          after: captureNodeGeometry(
+            nextNodes.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode')
+          ),
+          beforePreset,
+          afterPreset: 'CUSTOM',
+        });
+      }
       return;
     }
     setLayoutPreset(preset);
     setLayoutDir(preset);
     layoutDirRef.current = preset;
-    await loadTopology(true, undefined, preset);
+    const nextNodes = await loadTopology(true, undefined, preset);
+    if (nextNodes && beforeSnaps.length > 0) {
+      pushHistory({
+        kind: 'positions',
+        label: `Auto-layout (${preset.toLowerCase()})`,
+        before: beforeSnaps,
+        after: captureNodeGeometry(
+          nextNodes.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode')
+        ),
+        beforePreset,
+        afterPreset: preset,
+      });
+    }
   };
 
   const handleLoadSavedView = async (viewId: string) => {
@@ -943,6 +1420,32 @@ const TopologyCanvasInner: React.FC = () => {
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" /> Lines
               </button>
+              <div className="inline-flex rounded-lg border bg-[var(--surface)] overflow-hidden">
+                <button
+                  onClick={() => handleUndo().catch(() => {})}
+                  disabled={undoBusy || undoStack.length === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 hover:bg-[var(--surface-2)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  title={
+                    undoStack.length > 0
+                      ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)`
+                      : 'Nothing to undo (Ctrl+Z)'
+                  }
+                >
+                  <Undo2 className="w-3.5 h-3.5" /> Undo
+                </button>
+                <button
+                  onClick={() => handleRedo().catch(() => {})}
+                  disabled={undoBusy || redoStack.length === 0}
+                  className="inline-flex items-center px-2 py-1.5 border-l hover:bg-[var(--surface-2)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  title={
+                    redoStack.length > 0
+                      ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Y)`
+                      : 'Nothing to redo (Ctrl+Y)'
+                  }
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <button
                 onClick={handleSaveLayout}
                 disabled={saving}
@@ -1189,6 +1692,8 @@ const TopologyCanvasInner: React.FC = () => {
           onConnect={handleConnect}
           onReconnect={handleReconnect}
           edgesReconnectable={canEdit}
+          onNodeDragStart={handleDragStartCapture}
+          onSelectionDragStart={handleDragStartCapture}
           onNodeDragStop={handleNodeDragStop}
           onSelectionDragStop={handleSelectionDragStop}
           selectionOnDrag={dragMode === 'select'}
