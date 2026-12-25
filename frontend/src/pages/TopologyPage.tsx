@@ -8,6 +8,8 @@ import {
   Edge,
   MiniMap,
   Node,
+  NodeChange,
+  NodePositionChange,
   ReactFlow,
   ReactFlowProvider,
   reconnectEdge,
@@ -15,6 +17,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  ViewportPortal,
 } from '@xyflow/react';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { toPng, toSvg } from 'html-to-image';
@@ -25,7 +28,9 @@ import {
   Crosshair,
   Download,
   Eye,
+  Grid2x2,
   Hand,
+  Magnet,
   MousePointer2,
   Palette,
   Plus,
@@ -55,6 +60,12 @@ import {
   VLAN,
 } from '../types';
 import { CANVAS_NODE_TYPES, CARD_COLOR_SWATCHES } from '../components/topology/CanvasNodes';
+import {
+  computeObjectSnap,
+  GRID_SIZE,
+  SnapGuideLine,
+  snapValueToGrid,
+} from '../components/topology/snapHelpers';
 import { CanvasInspector } from '../components/topology/CanvasInspector';
 import {
   AddAnnotationModal,
@@ -299,6 +310,22 @@ const TopologyCanvasInner: React.FC = () => {
   const [showVpns, setShowVpns] = useState(true);
   const [showZones, setShowZones] = useState(true);
   const [showEdgeLabels, setShowEdgeLabels] = useState(true);
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('coreipam_topology_snap_grid') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [snapToObjects, setSnapToObjects] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('coreipam_topology_snap_objects');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([]);
   const [dragMode, setDragMode] = useState<'select' | 'pan'>('select');
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
 
@@ -348,6 +375,97 @@ const TopologyCanvasInner: React.FC = () => {
       }
     };
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('coreipam_topology_snap_grid', String(snapToGrid));
+    } catch {
+      // ignore storage errors
+    }
+  }, [snapToGrid]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('coreipam_topology_snap_objects', String(snapToObjects));
+    } catch {
+      // ignore storage errors
+    }
+    if (!snapToObjects) {
+      setSnapGuides([]);
+    }
+  }, [snapToObjects]);
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      if (changes.some((c) => c.type === 'position' && c.dragging === false)) {
+        setSnapGuides([]);
+      }
+
+      const draggingPosChanges = changes.filter(
+        (c): c is NodePositionChange =>
+          c.type === 'position' && Boolean(c.dragging) && Boolean(c.position)
+      );
+
+      if (draggingPosChanges.length === 0 || (!snapToObjects && !snapToGrid)) {
+        onNodesChange(changes);
+        return;
+      }
+
+      const currentNodes = nodesRef.current;
+      const nodeById = new Map(currentNodes.map((n) => [n.id, n]));
+      const draggedItems = draggingPosChanges
+        .map((c) => {
+          const node = nodeById.get(c.id);
+          return node && c.position ? { node, nextPos: c.position } : null;
+        })
+        .filter((item): item is { node: Node; nextPos: { x: number; y: number } } => item !== null);
+
+      if (draggedItems.length === 0) {
+        onNodesChange(changes);
+        return;
+      }
+
+      let dx = 0;
+      let dy = 0;
+      let snappedX = false;
+      let snappedY = false;
+      let guides: SnapGuideLine[] = [];
+
+      if (snapToObjects) {
+        const snap = computeObjectSnap(draggedItems, currentNodes);
+        dx = snap.dx;
+        dy = snap.dy;
+        snappedX = snap.snappedX;
+        snappedY = snap.snappedY;
+        guides = snap.guides;
+      }
+
+      if (!snappedX && snapToGrid) {
+        const anchorX = draggedItems[0].nextPos.x;
+        dx = snapValueToGrid(anchorX) - anchorX;
+      }
+      if (!snappedY && snapToGrid) {
+        const anchorY = draggedItems[0].nextPos.y;
+        dy = snapValueToGrid(anchorY) - anchorY;
+      }
+
+      setSnapGuides(guides);
+
+      const adjustedChanges = changes.map((c) => {
+        if (c.type !== 'position' || !c.dragging || !c.position) return c;
+        return {
+          ...c,
+          position: {
+            x: c.position.x + (snappedX || snapToGrid ? dx : 0),
+            y: c.position.y + (snappedY || snapToGrid ? dy : 0),
+          },
+        };
+      });
+
+      onNodesChange(adjustedChanges);
+    },
+    [onNodesChange, snapToGrid, snapToObjects]
+  );
 
   // Clear undo/redo history when switching scope (mode or server-side filters)
   useEffect(() => {
@@ -743,6 +861,7 @@ const TopologyCanvasInner: React.FC = () => {
 
   const handleNodeDragStop = useCallback(
     async (_: any, node: Node, draggedNodes: Node[]) => {
+      setSnapGuides([]);
       const moved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
       recordDragHistory(moved);
       await persistMovedNodes(moved);
@@ -752,6 +871,7 @@ const TopologyCanvasInner: React.FC = () => {
 
   const handleSelectionDragStop = useCallback(
     async (_: any, draggedNodes: Node[]) => {
+      setSnapGuides([]);
       recordDragHistory(draggedNodes);
       await persistMovedNodes(draggedNodes);
     },
@@ -1561,6 +1681,28 @@ const TopologyCanvasInner: React.FC = () => {
             </button>
           </div>
           <button
+            onClick={() => setSnapToGrid((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
+              snapToGrid
+                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                : 'bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+            }`}
+            title={`Snap dragged items to ${GRID_SIZE}px grid`}
+          >
+            <Grid2x2 className="w-3 h-3" /> Snap Grid
+          </button>
+          <button
+            onClick={() => setSnapToObjects((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
+              snapToObjects
+                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                : 'bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+            }`}
+            title="Snap dragged items to nearby objects with alignment guides"
+          >
+            <Magnet className="w-3 h-3" /> Snap Objects
+          </button>
+          <button
             onClick={() => handleAlignSelected('auto')}
             disabled={selectedAlignableNodes.length < 2}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
@@ -1687,7 +1829,7 @@ const TopologyCanvasInner: React.FC = () => {
         <ReactFlow
           nodes={displayNodes}
           edges={displayEdges}
-          onNodesChange={onNodesChange}
+          onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={handleConnect}
           onReconnect={handleReconnect}
@@ -1719,7 +1861,53 @@ const TopologyCanvasInner: React.FC = () => {
           nodeTypes={CANVAS_NODE_TYPES}
           fitView
         >
-          <Background gap={20} size={1} color="var(--border)" />
+          <Background gap={GRID_SIZE} size={snapToGrid ? 1.4 : 1} color="var(--border)" />
+          {snapGuides.length > 0 && (
+            <ViewportPortal>
+              <svg
+                className="pointer-events-none"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: 1,
+                  height: 1,
+                  overflow: 'visible',
+                  zIndex: 1000,
+                }}
+              >
+                {snapGuides.map((guide, idx) =>
+                  guide.orientation === 'vertical' ? (
+                    <g key={`v-${idx}`}>
+                      <line
+                        x1={guide.position}
+                        y1={guide.start}
+                        x2={guide.position}
+                        y2={guide.end}
+                        stroke="#38bdf8"
+                        strokeWidth={1.25}
+                        strokeDasharray="4 3"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                  ) : (
+                    <g key={`h-${idx}`}>
+                      <line
+                        x1={guide.start}
+                        y1={guide.position}
+                        x2={guide.end}
+                        y2={guide.position}
+                        stroke="#38bdf8"
+                        strokeWidth={1.25}
+                        strokeDasharray="4 3"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                  )
+                )}
+              </svg>
+            </ViewportPortal>
+          )}
           <Controls />
           <MiniMap
             nodeStrokeWidth={2}
