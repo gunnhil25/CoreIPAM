@@ -12,6 +12,7 @@ import {
   Wifi,
   Box,
 } from 'lucide-react';
+import { getContrastTextColor } from '../../utils/color';
 
 export const ROLE_ICON: Record<string, React.FC<{ className?: string }>> = {
   router: Router,
@@ -207,7 +208,10 @@ export const GroupNode: React.FC<NodeProps> = ({ data }) => {
       style={{ borderColor: color, backgroundColor: `${color}12` }}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="text-[11px] font-semibold px-2 py-0.5 rounded inline-block text-white truncate" style={{ backgroundColor: color }}>
+        <div
+          className="text-[11px] font-semibold px-2 py-0.5 rounded inline-block truncate"
+          style={{ backgroundColor: color, color: getContrastTextColor(color) }}
+        >
           {String(data.label)}
         </div>
         {Boolean(data.subtitle) && (
@@ -271,7 +275,10 @@ export const ZoneNode: React.FC<NodeProps> = ({ data, selected }) => {
       style={{ borderColor: color, backgroundColor: `${color}14` }}
     >
       <NodeResizer isVisible={selected} minWidth={140} minHeight={90} color={color} />
-      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded text-white" style={{ backgroundColor: color }}>
+      <div
+        className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded"
+        style={{ backgroundColor: color, color: getContrastTextColor(color) }}
+      >
         {String(data.label)}
       </div>
       {Boolean(data.text) && (
@@ -289,7 +296,10 @@ export const NoteNode: React.FC<NodeProps> = ({ data, selected }) => {
       style={{ borderColor: `${color}88` }}
     >
       <NodeResizer isVisible={selected} minWidth={150} minHeight={90} color={color} />
-      <div className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-white" style={{ backgroundColor: color }}>
+      <div
+        className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold"
+        style={{ backgroundColor: color, color: getContrastTextColor(color) }}
+      >
         <StickyNote className="w-3 h-3 shrink-0" />
         <span className="truncate">{String(data.label)}</span>
       </div>

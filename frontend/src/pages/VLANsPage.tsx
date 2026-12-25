@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { Site, VLAN } from '../types';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { getContrastTextColor } from '../utils/color';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -123,7 +124,13 @@ export const VLANsPage: React.FC = () => {
               {vlans.map((v) => (
                 <tr key={v.id} className="hover:bg-[var(--surface-2)]/40">
                   <td className="px-4 py-2.5">
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-white font-mono text-[11px]" style={{ backgroundColor: v.color }}>
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-mono font-semibold text-[11px]"
+                      style={{
+                        backgroundColor: v.color,
+                        color: getContrastTextColor(v.color),
+                      }}
+                    >
                       {v.vlan_id}
                     </span>
                   </td>

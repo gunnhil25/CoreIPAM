@@ -6,6 +6,7 @@ import { Site, Subnet, SubnetStatus, VLAN } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { getContrastTextColor } from '../utils/color';
 import {
   CustomFieldEntry,
   CustomFieldsBadges,
@@ -202,8 +203,11 @@ export const SubnetsPage: React.FC = () => {
                   <td className="px-4 py-2.5">
                     {s.vlan_tag ? (
                       <span
-                        className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium text-white"
-                        style={{ backgroundColor: s.vlan_color || '#6366f1' }}
+                        className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: s.vlan_color || '#6366f1',
+                          color: getContrastTextColor(s.vlan_color || '#6366f1'),
+                        }}
                       >
                         {s.vlan_tag} · {s.vlan_name}
                       </span>

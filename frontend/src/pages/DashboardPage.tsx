@@ -4,6 +4,7 @@ import { Globe, Hash, Server, Layers, Shield, Sparkles, ArrowRight } from 'lucid
 import { api } from '../api/client';
 import { DashboardResponse } from '../types';
 import { Badge } from '../components/Badge';
+import { getContrastTextColor } from '../utils/color';
 
 export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<DashboardResponse | null>(null);
@@ -109,8 +110,11 @@ export const DashboardPage: React.FC = () => {
                       <span className="font-mono text-sm font-medium">{s.cidr}</span>
                       {s.vlan_tag && (
                         <span
-                          className="text-[10px] px-1.5 py-0.5 rounded font-medium text-white shrink-0"
-                          style={{ backgroundColor: s.vlan_color || '#6366f1' }}
+                          className="text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0"
+                          style={{
+                            backgroundColor: s.vlan_color || '#6366f1',
+                            color: getContrastTextColor(s.vlan_color || '#6366f1'),
+                          }}
                         >
                           VLAN {s.vlan_tag}
                         </span>

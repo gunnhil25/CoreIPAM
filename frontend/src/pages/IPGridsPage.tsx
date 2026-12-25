@@ -21,6 +21,7 @@ import {
 import { Modal } from '../components/Modal';
 import { Badge } from '../components/Badge';
 import { EmptyState } from '../components/EmptyState';
+import { getContrastTextColor } from '../utils/color';
 
 const SLOT_STYLE: Record<SubnetGridSlot['status'], string> = {
   free: 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:border-emerald-400 hover:text-emerald-400',
@@ -385,8 +386,11 @@ export const IPGridsPage: React.FC = () => {
                     </Link>
                     {sub.vlan_tag != null && (
                       <span
-                        className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium text-white"
-                        style={{ backgroundColor: sub.vlan_color || '#6366f1' }}
+                        className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: sub.vlan_color || '#6366f1',
+                          color: getContrastTextColor(sub.vlan_color || '#6366f1'),
+                        }}
                       >
                         VLAN {sub.vlan_tag} · {sub.vlan_name}
                       </span>
