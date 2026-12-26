@@ -1,12 +1,12 @@
 # Stage 1: Build React frontend
 FROM node:22-alpine AS frontend-builder
 WORKDIR /build/frontend
-COPY frontend/package.json ./
-RUN npm install
+COPY frontend/package*.json ./
+RUN npm ci || npm install
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python 3.12 runtime serving API + static SPA
+# Stage 2: Lightweight Python 3.12 runtime tuned for Proxmox LXC / homelab containers
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,17 +14,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     COREIPAM_STATIC_DIR=/app/static
 
 WORKDIR /app
-COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/requirements-prod.txt ./
+RUN pip install --no-cache-dir -r requirements-prod.txt
 
 COPY backend/ ./
 COPY --from=frontend-builder /build/frontend/dist /app/static
 
-RUN mkdir -p /data
+RUN useradd -r -u 10001 -s /usr/sbin/nologin coreipam \
+    && mkdir -p /data \
+    && chown -R coreipam:coreipam /data /app
+
+USER coreipam
 VOLUME ["/data"]
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')" || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log"]

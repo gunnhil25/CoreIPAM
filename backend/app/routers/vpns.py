@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.services.auth import get_current_user, require_editor
-from app.models import VPN
+from app.models import Device, VPN
 from app.schemas import VPNCreate, VPNRead, VPNUpdate
 from app.services.audit import log_change
 from app.routers.options import ensure_option_item
@@ -37,7 +37,12 @@ def list_vpns(db: Session = Depends(get_db)) -> list[VPNRead]:
 
 @router.post("", response_model=VPNRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
 def create_vpn(payload: VPNCreate, db: Session = Depends(get_db)) -> VPNRead:
+    if payload.gateway_device_id is not None and not db.get(Device, payload.gateway_device_id):
+        raise HTTPException(status_code=404, detail="Gateway device not found.")
     data = payload.model_dump()
+    data["name"] = data["name"].strip()
+    if not data["name"]:
+        raise HTTPException(status_code=400, detail="VPN name cannot be empty.")
     data["protocol"] = data["protocol"].strip()
     ensure_option_item(db, "vpn_protocol", data["protocol"])
     data["peers"] = [p.model_dump() for p in payload.peers]
@@ -56,6 +61,13 @@ def update_vpn(vpn_id: int, payload: VPNUpdate, db: Session = Depends(get_db)) -
     if not v:
         raise HTTPException(status_code=404, detail="VPN not found.")
     data = payload.model_dump(exclude_unset=True)
+    if "gateway_device_id" in data and data["gateway_device_id"] is not None:
+        if not db.get(Device, data["gateway_device_id"]):
+            raise HTTPException(status_code=404, detail="Gateway device not found.")
+    if "name" in data and data["name"] is not None:
+        data["name"] = data["name"].strip()
+        if not data["name"]:
+            raise HTTPException(status_code=400, detail="VPN name cannot be empty.")
     if "protocol" in data and data["protocol"] is not None:
         data["protocol"] = data["protocol"].strip()
         ensure_option_item(db, "vpn_protocol", data["protocol"])

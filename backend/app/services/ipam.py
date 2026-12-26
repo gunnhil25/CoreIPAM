@@ -66,31 +66,48 @@ def validate_subnet_cidr(
                 detail=f"CIDR {net} overlaps with existing subnet {other.cidr} in this site.",
             )
 
-    if gateway_ip:
+    gw_clean = gateway_ip.strip() if gateway_ip and gateway_ip.strip() else None
+    ds_clean = dhcp_start.strip() if dhcp_start and dhcp_start.strip() else None
+    de_clean = dhcp_end.strip() if dhcp_end and dhcp_end.strip() else None
+
+    def _reject_net_bcast(addr: IPAddr, label: str) -> None:
+        if isinstance(net, ipaddress.IPv4Network) and net.prefixlen <= 30:
+            if addr == net.network_address:
+                raise HTTPException(status_code=400, detail=f"{label} {addr} cannot be the network address of {net}.")
+            if addr == net.broadcast_address:
+                raise HTTPException(status_code=400, detail=f"{label} {addr} cannot be the broadcast address of {net}.")
+
+    if gw_clean:
         try:
-            gw = ipaddress.ip_address(gateway_ip.strip())
+            gw = ipaddress.ip_address(gw_clean)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid gateway IP '{gateway_ip}'.") from exc
         if gw.version != net.version or gw not in net:
             raise HTTPException(status_code=400, detail=f"Gateway IP {gw} must be inside {net}.")
+        _reject_net_bcast(gw, "Gateway IP")
+
+    if (ds_clean is None) != (de_clean is None):
+        raise HTTPException(status_code=400, detail="Both DHCP start and DHCP end IPs must be set together.")
 
     start_obj: IPAddr | None = None
     end_obj: IPAddr | None = None
-    if dhcp_start:
+    if ds_clean:
         try:
-            start_obj = ipaddress.ip_address(dhcp_start.strip())
+            start_obj = ipaddress.ip_address(ds_clean)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid DHCP start IP '{dhcp_start}'.") from exc
         if start_obj.version != net.version or start_obj not in net:
             raise HTTPException(status_code=400, detail=f"DHCP start IP {start_obj} must be inside {net}.")
+        _reject_net_bcast(start_obj, "DHCP start IP")
 
-    if dhcp_end:
+    if de_clean:
         try:
-            end_obj = ipaddress.ip_address(dhcp_end.strip())
+            end_obj = ipaddress.ip_address(de_clean)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid DHCP end IP '{dhcp_end}'.") from exc
         if end_obj.version != net.version or end_obj not in net:
             raise HTTPException(status_code=400, detail=f"DHCP end IP {end_obj} must be inside {net}.")
+        _reject_net_bcast(end_obj, "DHCP end IP")
 
     if start_obj and end_obj and int(start_obj) > int(end_obj):
         raise HTTPException(status_code=400, detail="DHCP start IP must be less than or equal to DHCP end IP.")
@@ -151,25 +168,42 @@ def compute_subnet_read(subnet: Subnet) -> SubnetRead:
     else:
         utilization_pct = round((allocated_count / raw_usable) * 100, 1)
 
-    gw = str(ipaddress.ip_address(subnet.gateway_ip.strip())) if subnet.gateway_ip else None
-    next_available = None
-    if isinstance(net, ipaddress.IPv4Network):
-        hosts_iter = net.hosts() if net.prefixlen <= 30 else iter(net)
-    else:
-        # For IPv6 /126 or larger, start from ::1 (skip subnet-router anycast ::0)
+    gw = str(ipaddress.ip_address(subnet.gateway_ip.strip())) if subnet.gateway_ip and subnet.gateway_ip.strip() else None
+    dhcp_start_int = (
+        int(ipaddress.ip_address(subnet.dhcp_start.strip()))
+        if subnet.dhcp_start and subnet.dhcp_start.strip()
+        else None
+    )
+    dhcp_end_int = (
+        int(ipaddress.ip_address(subnet.dhcp_end.strip()))
+        if subnet.dhcp_end and subnet.dhcp_end.strip()
+        else None
+    )
+
+    def _make_hosts_iter():
+        if isinstance(net, ipaddress.IPv4Network):
+            return net.hosts() if net.prefixlen <= 30 else iter(net)
         if net.prefixlen <= 126:
             first_host = int(net.network_address) + 1
             last_host = int(net.broadcast_address)
-            hosts_iter = (ipaddress.IPv6Address(addr) for addr in range(first_host, last_host + 1))
-        else:
-            hosts_iter = iter(net)
+            return (ipaddress.IPv6Address(addr) for addr in range(first_host, last_host + 1))
+        return iter(net)
 
-    for host in hosts_iter:
+    next_available = None
+    fallback_in_dhcp = None
+    for host in _make_hosts_iter():
         h_str = str(host)
         if h_str == gw or h_str in allocated_ips:
             continue
+        if dhcp_start_int is not None and dhcp_end_int is not None and dhcp_start_int <= int(host) <= dhcp_end_int:
+            if fallback_in_dhcp is None:
+                fallback_in_dhcp = h_str
+            continue
         next_available = h_str
         break
+
+    if next_available is None:
+        next_available = fallback_in_dhcp
 
     safe_total_usable = raw_usable if raw_usable <= MAX_SAFE_JS_INT else 0
 
@@ -294,6 +328,8 @@ def validate_rack_placement(
     exclude_device_id: int | None = None,
 ) -> None:
     if rack_id is None:
+        if u_pos is not None:
+            raise HTTPException(status_code=400, detail="Cannot set a rack U position without assigning a rack.")
         return
     rack = db.get(Rack, rack_id)
     if rack is None:

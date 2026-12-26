@@ -30,12 +30,16 @@ def auth_status(db: Session = Depends(get_db)) -> AuthStatusResponse:
 
 @router.post("/setup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def initial_setup(payload: SetupRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    if not settings.auth_enabled:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication is disabled.")
     if db.query(User).count() > 0:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Initial setup has already been completed.",
         )
     username = payload.username.strip().lower()
+    if len(username) < 3:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username must be at least 3 characters.")
     email = payload.email.strip().lower() if payload.email and payload.email.strip() else None
     now = datetime.now(timezone.utc)
     user = User(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
     Device,
@@ -118,6 +118,7 @@ def _build_link_edge(lk: Link, compact_label: bool = False) -> dict[str, Any]:
             "untagged_vlan_tag": lk.untagged_vlan.vlan_id if lk.untagged_vlan else None,
             "untagged_vlan_name": lk.untagged_vlan.name if lk.untagged_vlan else None,
             "untagged_vlan_color": lk.untagged_vlan.color if lk.untagged_vlan else None,
+            "tagged_vlan_ids": [v.id for v in lk.tagged_vlans],
             "tagged_vlan_tags": [v.vlan_id for v in lk.tagged_vlans],
             "notes": lk.notes,
             "custom_fields": lk.custom_fields or {},
@@ -184,12 +185,13 @@ def _append_wireless_and_vpns(
                 "data": {"kind": "wireless", "link_type": "wireless"},
             })
 
-    vpns = db.query(VPN).all()
+    vpns = db.query(VPN).options(joinedload(VPN.gateway_device)).all()
     for v in vpns:
-        if v.gateway_device_id is not None and v.gateway_device_id not in device_ids and (site_id or role or vlan_id):
-            continue
+        if site_id is not None or role or vlan_id is not None:
+            if v.gateway_device_id is None or v.gateway_device_id not in device_ids:
+                continue
         nid = f"vpn-{v.id}"
-        nodes.append({
+        vpn_node: dict[str, Any] = {
             "id": nid,
             "type": "vpnNode",
             "position": saved_pos.get(nid, {"x": 0, "y": 0}),
@@ -203,7 +205,14 @@ def _append_wireless_and_vpns(
                 "peer_count": len(v.peers or []),
                 "notes": v.notes,
             },
-        })
+        }
+        if (
+            site_group_map
+            and v.gateway_device is not None
+            and v.gateway_device.site_id in site_group_map
+        ):
+            vpn_node["parentId"] = site_group_map[v.gateway_device.site_id]
+        nodes.append(vpn_node)
         if v.gateway_device_id and v.gateway_device_id in device_ids:
             edges.append({
                 "id": f"vpn-{v.id}-gw-{v.gateway_device_id}",
@@ -244,7 +253,7 @@ def build_topology(
         joinedload(Device.site),
         joinedload(Device.rack),
         joinedload(Device.primary_ip),
-        joinedload(Device.ip_addresses).joinedload(IPAddress.subnet).joinedload(Subnet.vlan),
+        selectinload(Device.ip_addresses).joinedload(IPAddress.subnet).joinedload(Subnet.vlan),
     )
     if site_id is not None:
         dev_q = dev_q.filter(Device.site_id == site_id)
@@ -252,18 +261,30 @@ def build_topology(
         dev_q = dev_q.filter(Device.role == role)
     devices = dev_q.all()
 
+    links = (
+        db.query(Link)
+        .options(joinedload(Link.untagged_vlan), selectinload(Link.tagged_vlans))
+        .all()
+    )
+
     if vlan_id is not None:
+        l2_vlan_device_ids: set[int] = set()
+        for lk in links:
+            carries_vlan = lk.untagged_vlan_id == vlan_id or any(tv.id == vlan_id for tv in lk.tagged_vlans)
+            if carries_vlan:
+                l2_vlan_device_ids.add(lk.source_device_id)
+                l2_vlan_device_ids.add(lk.target_device_id)
+        for ws in db.query(WirelessSSID).options(selectinload(WirelessSSID.broadcasting_aps)).filter(WirelessSSID.vlan_id == vlan_id).all():
+            for ap in ws.broadcasting_aps:
+                l2_vlan_device_ids.add(ap.id)
+
         devices = [
             d for d in devices
-            if any(ip.subnet and ip.subnet.vlan_id == vlan_id for ip in d.ip_addresses)
+            if d.id in l2_vlan_device_ids
+            or any(ip.subnet and ip.subnet.vlan_id == vlan_id for ip in d.ip_addresses)
         ]
 
     device_ids = {d.id for d in devices}
-    links = (
-        db.query(Link)
-        .options(joinedload(Link.untagged_vlan), joinedload(Link.tagged_vlans))
-        .all()
-    )
 
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
@@ -322,7 +343,25 @@ def build_topology(
                 },
             })
 
-        for dev in devices:
+        # Emit parent devices before child devices so React Flow resolves parentId cleanly
+        dev_by_id = {d.id: d for d in devices}
+        emitted_devs: set[int] = set()
+        ordered_logical_devs: list[Device] = []
+
+        def _visit_dev(d: Device, visiting: set[int]) -> None:
+            if d.id in emitted_devs or d.id in visiting:
+                return
+            visiting.add(d.id)
+            if d.parent_device_id and d.parent_device_id in dev_by_id:
+                _visit_dev(dev_by_id[d.parent_device_id], visiting)
+            visiting.discard(d.id)
+            emitted_devs.add(d.id)
+            ordered_logical_devs.append(d)
+
+        for d in devices:
+            _visit_dev(d, set())
+
+        for dev in ordered_logical_devs:
             nid = f"device-{dev.id}"
             node: dict[str, Any] = {
                 "id": nid,
@@ -330,7 +369,7 @@ def build_topology(
                 "position": saved_pos.get(nid, {"x": 0, "y": 0}),
                 "data": _device_node_data(dev),
             }
-            if dev.parent_device_id and dev.parent_device_id in device_ids:
+            if dev.parent_device_id and dev.parent_device_id in device_ids and dev.parent_device_id != dev.id:
                 node["parentId"] = f"device-{dev.parent_device_id}"
                 node["data"]["is_nested_child"] = True
             elif dev.id in dev_to_group:

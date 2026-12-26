@@ -6,6 +6,7 @@ from pathlib import Path
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 
@@ -18,19 +19,33 @@ def _ensure_db_dir(db_path: str) -> None:
 def make_engine(db_path: str | None = None) -> Engine:
     path = db_path if db_path is not None else settings.db_path
     _ensure_db_dir(path)
-    url = "sqlite:///:memory:" if path == ":memory:" else f"sqlite:///{Path(path).resolve().as_posix()}"
+    is_memory = path == ":memory:"
+    url = "sqlite:///:memory:" if is_memory else f"sqlite:///{Path(path).resolve().as_posix()}"
+
+    pool_kwargs = (
+        {"poolclass": StaticPool}
+        if is_memory
+        else {"pool_size": 2, "max_overflow": 3}
+    )
+
     eng = create_engine(
         url,
-        connect_args={"check_same_thread": False},
+        connect_args={"check_same_thread": False, "timeout": 10.0},
         future=True,
+        **pool_kwargs,
     )
 
     @event.listens_for(eng, "connect")
     def _set_sqlite_pragma(dbapi_connection, connection_record) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
-        if path != ":memory:":
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute("PRAGMA cache_size=-8000")
+        if not is_memory:
             cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA wal_autocheckpoint=1000")
         cursor.close()
 
     return eng

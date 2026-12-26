@@ -70,14 +70,19 @@ def list_links(db: Session = Depends(get_db)) -> list[LinkRead]:
 
 @router.post("", response_model=LinkRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
 def create_link(payload: LinkCreate, db: Session = Depends(get_db)) -> LinkRead:
+    if payload.source_device_id == payload.target_device_id:
+        raise HTTPException(status_code=400, detail="Source and target device cannot be the same device.")
     if not db.get(Device, payload.source_device_id) or not db.get(Device, payload.target_device_id):
         raise HTTPException(status_code=404, detail="Source or target device not found.")
+    if payload.untagged_vlan_id is not None and not db.get(VLAN, payload.untagged_vlan_id):
+        raise HTTPException(status_code=404, detail="Untagged VLAN not found.")
     data = payload.model_dump(exclude={"tagged_vlan_ids"})
     data["link_type"] = data["link_type"].strip()
     ensure_option_item(db, "link_type", data["link_type"])
     lk = Link(**data)
     if payload.tagged_vlan_ids:
-        lk.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(payload.tagged_vlan_ids)).all()
+        clean_tagged = [vid for vid in dict.fromkeys(payload.tagged_vlan_ids) if vid != payload.untagged_vlan_id]
+        lk.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(clean_tagged)).all() if clean_tagged else []
     db.add(lk)
     db.flush()
     log_change(db, "create", "link", lk.id, f"Created {lk.link_type} link #{lk.id}")
@@ -91,13 +96,25 @@ def update_link(link_id: int, payload: LinkUpdate, db: Session = Depends(get_db)
     if not lk:
         raise HTTPException(status_code=404, detail="Link not found.")
     data = payload.model_dump(exclude_unset=True, exclude={"tagged_vlan_ids"})
+    new_src = data.get("source_device_id", lk.source_device_id)
+    new_dst = data.get("target_device_id", lk.target_device_id)
+    if new_src == new_dst:
+        raise HTTPException(status_code=400, detail="Source and target device cannot be the same device.")
+    if not db.get(Device, new_src) or not db.get(Device, new_dst):
+        raise HTTPException(status_code=404, detail="Source or target device not found.")
+    new_untagged = data.get("untagged_vlan_id", lk.untagged_vlan_id)
+    if new_untagged is not None and not db.get(VLAN, new_untagged):
+        raise HTTPException(status_code=404, detail="Untagged VLAN not found.")
     if "link_type" in data and data["link_type"] is not None:
         data["link_type"] = data["link_type"].strip()
         ensure_option_item(db, "link_type", data["link_type"])
     for k, v in data.items():
         setattr(lk, k, v)
     if payload.tagged_vlan_ids is not None:
-        lk.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(payload.tagged_vlan_ids)).all()
+        clean_tagged = [vid for vid in dict.fromkeys(payload.tagged_vlan_ids) if vid != lk.untagged_vlan_id]
+        lk.tagged_vlans = db.query(VLAN).filter(VLAN.id.in_(clean_tagged)).all() if clean_tagged else []
+    elif lk.untagged_vlan_id is not None and lk.tagged_vlans:
+        lk.tagged_vlans = [v for v in lk.tagged_vlans if v.id != lk.untagged_vlan_id]
     log_change(db, "update", "link", lk.id, f"Updated link #{lk.id}")
     db.commit()
     return _to_read(_load_link(db, link_id))

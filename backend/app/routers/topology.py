@@ -36,29 +36,30 @@ def get_topology(
 
 @router.put("/layout", dependencies=[Depends(require_editor)])
 def save_topology_layout(payload: TopologyLayoutSave, db: Session = Depends(get_db)) -> dict[str, int]:
-    for pos in payload.positions:
-        existing = (
-            db.query(TopologyLayout)
-            .filter(
-                TopologyLayout.view_mode == payload.mode,
-                TopologyLayout.scope_key == payload.scope_key,
-                TopologyLayout.node_id == pos.node_id,
-            )
-            .first()
+    existing_map = {
+        row.node_id: row
+        for row in db.query(TopologyLayout)
+        .filter(
+            TopologyLayout.view_mode == payload.mode,
+            TopologyLayout.scope_key == payload.scope_key,
         )
+        .all()
+    }
+    for pos in payload.positions:
+        existing = existing_map.get(pos.node_id)
         if existing:
             existing.x = pos.x
             existing.y = pos.y
         else:
-            db.add(
-                TopologyLayout(
-                    view_mode=payload.mode,
-                    scope_key=payload.scope_key,
-                    node_id=pos.node_id,
-                    x=pos.x,
-                    y=pos.y,
-                )
+            row = TopologyLayout(
+                view_mode=payload.mode,
+                scope_key=payload.scope_key,
+                node_id=pos.node_id,
+                x=pos.x,
+                y=pos.y,
             )
+            db.add(row)
+            existing_map[pos.node_id] = row
     db.commit()
     return {"saved": len(payload.positions)}
 

@@ -627,6 +627,68 @@ def test_link_type_styles_and_curved_topology_edges(client):
     assert eth_after["line_style"] == "long-dash"
 
 
+def test_domain_invariants_and_search_enhancements(client):
+    s1 = client.post("/api/v1/sites", json={"name": "Main House"}).json()
+    s2 = client.post("/api/v1/sites", json={"name": "Garage Lab"}).json()
+
+    # Duplicate site name on update rejected cleanly with 409
+    assert client.put(f"/api/v1/sites/{s2['id']}", json={"name": "Main House"}).status_code == 409
+
+    # Cross-site VLAN assignment on Subnet & Wireless rejected
+    v_s1 = client.post("/api/v1/vlans", json={"vlan_id": 40, "name": "IoT", "site_id": s1["id"]}).json()
+    bad_sub = client.post("/api/v1/subnets", json={"cidr": "10.40.0.0/24", "site_id": s2["id"], "vlan_id": v_s1["id"]})
+    assert bad_sub.status_code == 400
+    bad_wifi = client.post("/api/v1/wireless", json={"ssid": "GarageIoT", "site_id": s2["id"], "vlan_id": v_s1["id"]})
+    assert bad_wifi.status_code == 400
+
+    # Subnet next_available_ip skips dynamic DHCP pool when static host space exists
+    sub = client.post("/api/v1/subnets", json={
+        "cidr": "10.40.0.0/24",
+        "site_id": s1["id"],
+        "vlan_id": v_s1["id"],
+        "gateway_ip": "10.40.0.1",
+        "dhcp_start": "10.40.0.2",
+        "dhcp_end": "10.40.0.50",
+    }).json()
+    assert sub["next_available_ip"] == "10.40.0.51"
+
+    # Half-defined DHCP pool rejected
+    half_dhcp = client.post("/api/v1/subnets", json={
+        "cidr": "10.41.0.0/24",
+        "site_id": s1["id"],
+        "dhcp_start": "10.41.0.10",
+    })
+    assert half_dhcp.status_code == 400
+
+    # Multi-hop parent_device_id cycle rejected
+    d_a = client.post("/api/v1/devices", json={"name": "pve-host", "role": "server", "site_id": s1["id"]}).json()
+    d_b = client.post("/api/v1/devices", json={"name": "nested-vm", "role": "vm", "site_id": s1["id"], "parent_device_id": d_a["id"]}).json()
+    cycle = client.put(f"/api/v1/devices/{d_a['id']}", json={"parent_device_id": d_b["id"]})
+    assert cycle.status_code == 400
+
+    # Link self-loop rejected
+    assert client.post("/api/v1/links", json={"source_device_id": d_a["id"], "target_device_id": d_a["id"]}).status_code == 400
+
+    # Rack shrinking below mounted device height rejected
+    rack = client.post("/api/v1/racks", json={"name": "Closet 12U", "site_id": s1["id"], "total_u_height": 12}).json()
+    assert client.put(f"/api/v1/devices/{d_a['id']}", json={"rack_id": rack["id"], "rack_u_position": 10, "rack_u_height": 2}).status_code == 200
+    assert client.put(f"/api/v1/racks/{rack['id']}", json={"total_u_height": 8}).status_code == 409
+
+    # Primary IP auto-cleared when IP is released
+    ip_rec = client.post("/api/v1/ips", json={"ip_address": "10.40.0.51", "subnet_id": sub["id"], "device_id": d_a["id"]}).json()
+    assert client.put(f"/api/v1/devices/{d_a['id']}", json={"primary_ip_id": ip_rec["id"]}).status_code == 200
+    assert client.delete(f"/api/v1/ips/{ip_rec['id']}").status_code == 204
+    d_a_after = next(d for d in client.get("/api/v1/devices").json() if d["id"] == d_a["id"])
+    assert d_a_after["primary_ip_id"] is None
+
+    # Global search finds VLAN by numeric tag ("VLAN 40") and finds Rack by name
+    s_vlan = client.get("/api/v1/search?q=VLAN%2040").json()
+    assert any(item["entity_type"] == "vlan" and item["id"] == v_s1["id"] for item in s_vlan["results"])
+    s_rack = client.get("/api/v1/search?q=Closet").json()
+    assert any(item["entity_type"] == "rack" and item["id"] == rack["id"] for item in s_rack["results"])
+
+
+
 
 
 

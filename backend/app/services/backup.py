@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
 from app.models import (
@@ -32,7 +33,7 @@ from app.models import (
     wireless_ssid_aps,
 )
 from app.services.audit import log_change
-from app.services.ipam import compute_subnet_read, make_ip_sort_key
+from app.services.ipam import compute_subnet_read, make_ip_sort_key, normalize_web_url
 
 SAFE_FILENAME_RE = re.compile(r"^[a-zA-Z0-9._-]+\.json$")
 
@@ -153,7 +154,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "notes": lk.notes,
             "custom_fields": lk.custom_fields or {},
         }
-        for lk in db.query(Link).order_by(Link.id).all()
+        for lk in db.query(Link).options(selectinload(Link.tagged_vlans)).order_by(Link.id).all()
     ]
     wireless = [
         {
@@ -168,7 +169,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "notes": w.notes,
             "custom_fields": w.custom_fields or {},
         }
-        for w in db.query(WirelessSSID).order_by(WirelessSSID.id).all()
+        for w in db.query(WirelessSSID).options(selectinload(WirelessSSID.broadcasting_aps)).order_by(WirelessSSID.id).all()
     ]
     vpns = [
         {
@@ -256,6 +257,17 @@ def export_backup(db: Session) -> dict[str, Any]:
 
 
 def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    try:
+        return _import_backup_inner(db, data)
+    except HTTPException:
+        db.rollback()
+        raise
+    except (KeyError, ValueError, TypeError, IntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Invalid backup payload: {exc}") from exc
+
+
+def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
     # Wipe in reverse FK order
     db.execute(link_tagged_vlans.delete())
     db.execute(wireless_ssid_aps.delete())
@@ -322,7 +334,9 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
     # Pass 1: insert devices with primary_ip_id=None and parent_device_id=None
     primary_ip_map: dict[int, int] = {}
     parent_map: dict[int, int] = {}
+    restored_device_ids: set[int] = set()
     for d in data.get("devices", []):
+        restored_device_ids.add(d["id"])
         if d.get("primary_ip_id") is not None:
             primary_ip_map[d["id"]] = d["primary_ip_id"]
         if d.get("parent_device_id") is not None:
@@ -339,7 +353,7 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             rack_u_position=d.get("rack_u_position"),
             rack_u_height=d.get("rack_u_height", 1),
             primary_ip_id=None,
-            management_url=d.get("management_url"),
+            management_url=normalize_web_url(d.get("management_url")),
             parent_device_id=None,
             color=d.get("color"),
             notes=d.get("notes"),
@@ -348,13 +362,16 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
     db.flush()
 
     for dev_id, parent_id in parent_map.items():
-        dev = db.get(Device, dev_id)
-        if dev:
-            dev.parent_device_id = parent_id
+        if parent_id in restored_device_ids and parent_id != dev_id:
+            dev = db.get(Device, dev_id)
+            if dev:
+                dev.parent_device_id = parent_id
     db.flush()
 
+    restored_ip_ids: set[int] = set()
     for ip in data.get("ip_addresses", []):
         parsed_ip = ipaddress.ip_address(ip["ip_address"])
+        restored_ip_ids.add(ip["id"])
         db.add(IPAddress(
             id=ip["id"],
             ip_address=ip["ip_address"],
@@ -365,9 +382,9 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
             status=ip.get("status", "static"),
             hostname=ip.get("hostname"),
             mac_address=ip.get("mac_address"),
-            device_id=ip.get("device_id"),
+            device_id=ip.get("device_id") if ip.get("device_id") in restored_device_ids else None,
             interface_name=ip.get("interface_name"),
-            access_url=ip.get("access_url"),
+            access_url=normalize_web_url(ip.get("access_url")),
             description=ip.get("description"),
             custom_fields=ip.get("custom_fields", {}),
         ))
@@ -375,9 +392,10 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
 
     # Pass 2: restore circular primary_ip_id
     for dev_id, ip_id in primary_ip_map.items():
-        dev = db.get(Device, dev_id)
-        if dev:
-            dev.primary_ip_id = ip_id
+        if ip_id in restored_ip_ids:
+            dev = db.get(Device, dev_id)
+            if dev:
+                dev.primary_ip_id = ip_id
     db.flush()
 
     for lk in data.get("links", []):
@@ -581,21 +599,52 @@ def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tup
     return buf.getvalue(), f"coreipam_subnets_{date_tag}.csv"
 
 
+def _meta_path_for(snapshot_path: Path) -> Path:
+    return snapshot_path.with_name(f"{snapshot_path.name}.meta")
+
+
 def list_snapshots() -> list[dict[str, Any]]:
     root = _backup_dir()
-    out: list[dict[str, Any]] = []
-    for p in sorted(root.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+    items: list[tuple[float, Path, Any]] = []
+    for p in root.glob("*.json"):
         try:
+            st = p.stat()
+            items.append((st.st_mtime, p, st))
+        except OSError:
+            continue
+    items.sort(key=lambda t: t[0], reverse=True)
+
+    out: list[dict[str, Any]] = []
+    for mtime, p, st in items:
+        meta_file = _meta_path_for(p)
+        try:
+            if meta_file.is_file():
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                out.append({
+                    "filename": p.name,
+                    "created_at": meta.get("created_at") or datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(),
+                    "size_bytes": st.st_size,
+                    "device_count": int(meta.get("device_count", 0)),
+                    "ip_count": int(meta.get("ip_count", 0)),
+                    "subnet_count": int(meta.get("subnet_count", 0)),
+                })
+                continue
+
             parsed = json.loads(p.read_text(encoding="utf-8"))
             data = parsed.get("data", {}) if isinstance(parsed, dict) else {}
-            out.append({
+            entry = {
                 "filename": p.name,
-                "created_at": datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat(),
-                "size_bytes": p.stat().st_size,
+                "created_at": datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(),
+                "size_bytes": st.st_size,
                 "device_count": len(data.get("devices", [])),
                 "ip_count": len(data.get("ip_addresses", [])),
                 "subnet_count": len(data.get("subnets", [])),
-            })
+            }
+            try:
+                meta_file.write_text(json.dumps(entry), encoding="utf-8")
+            except OSError:
+                pass
+            out.append(entry)
         except Exception:
             continue
     return out
@@ -614,7 +663,7 @@ def create_snapshot(db: Session) -> dict[str, Any]:
         counter += 1
     target.write_text(content, encoding="utf-8")
     data = payload["data"]
-    return {
+    entry = {
         "filename": filename,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "size_bytes": target.stat().st_size,
@@ -622,6 +671,11 @@ def create_snapshot(db: Session) -> dict[str, Any]:
         "ip_count": len(data.get("ip_addresses", [])),
         "subnet_count": len(data.get("subnets", [])),
     }
+    try:
+        _meta_path_for(target).write_text(json.dumps(entry), encoding="utf-8")
+    except OSError:
+        pass
+    return entry
 
 
 def read_snapshot(filename: str) -> str:
@@ -648,3 +702,9 @@ def delete_snapshot(filename: str) -> None:
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Snapshot not found.")
     target.unlink()
+    meta_file = _meta_path_for(target)
+    if meta_file.exists():
+        try:
+            meta_file.unlink()
+        except OSError:
+            pass

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
 from app.services.auth import get_current_user, require_editor
-from app.models import Device, DeviceRoleOption, Site
+from app.models import Device, DeviceRoleOption, IPAddress, Site
 from app.schemas import (
     DeviceCreate,
     DeviceRead,
@@ -20,9 +21,13 @@ from app.services.ipam import normalize_web_url, validate_rack_placement
 router = APIRouter(prefix="/devices", tags=["devices"])
 
 
-def _to_read(db: Session, d: Device) -> DeviceRead:
+def _to_read(db: Session, d: Device, child_count_override: int | None = None) -> DeviceRead:
     parent_name = d.parent_device.name if d.parent_device else None
-    child_count = db.query(Device).filter(Device.parent_device_id == d.id).count()
+    child_count = (
+        child_count_override
+        if child_count_override is not None
+        else db.query(Device).filter(Device.parent_device_id == d.id).count()
+    )
     return DeviceRead(
         id=d.id,
         name=d.name,
@@ -142,6 +147,39 @@ def delete_device_role(role_id: int, db: Session = Depends(get_db)) -> None:
     db.commit()
 
 
+def _validate_parent_hierarchy(db: Session, device_id: int | None, parent_device_id: int | None) -> None:
+    if parent_device_id is None:
+        return
+    if device_id is not None and parent_device_id == device_id:
+        raise HTTPException(status_code=400, detail="A device cannot be its own parent.")
+    parent = db.get(Device, parent_device_id)
+    if not parent:
+        raise HTTPException(status_code=404, detail="Parent device not found.")
+    if device_id is None:
+        return
+    visited: set[int] = {device_id}
+    curr: Device | None = parent
+    while curr is not None:
+        if curr.id in visited:
+            raise HTTPException(status_code=400, detail="Cyclic parent device hierarchy is not allowed.")
+        visited.add(curr.id)
+        curr = db.get(Device, curr.parent_device_id) if curr.parent_device_id is not None else None
+
+
+def _validate_and_bind_primary_ip(db: Session, device_id: int | None, primary_ip_id: int | None) -> IPAddress | None:
+    if primary_ip_id is None:
+        return None
+    ip_rec = db.get(IPAddress, primary_ip_id)
+    if not ip_rec:
+        raise HTTPException(status_code=404, detail="Primary IP address not found.")
+    if ip_rec.device_id is not None and ip_rec.device_id != device_id:
+        raise HTTPException(
+            status_code=409,
+            detail=f"IP {ip_rec.ip_address} is already assigned to another device.",
+        )
+    return ip_rec
+
+
 @router.get("", response_model=list[DeviceRead], dependencies=[Depends(get_current_user)])
 def list_devices(
     site_id: int | None = Query(default=None),
@@ -152,22 +190,38 @@ def list_devices(
         joinedload(Device.site),
         joinedload(Device.rack),
         joinedload(Device.primary_ip),
-        joinedload(Device.ip_addresses),
+        selectinload(Device.ip_addresses),
         joinedload(Device.parent_device),
     )
     if site_id is not None:
         q = q.filter(Device.site_id == site_id)
     if role:
         q = q.filter(Device.role == role)
-    return [_to_read(db, d) for d in q.order_by(Device.name).all()]
+    devices = q.order_by(Device.name).all()
+    if not devices:
+        return []
+    child_counts = dict(
+        db.query(Device.parent_device_id, func.count(Device.id))
+        .filter(Device.parent_device_id.isnot(None))
+        .group_by(Device.parent_device_id)
+        .all()
+    )
+    return [_to_read(db, d, child_count_override=child_counts.get(d.id, 0)) for d in devices]
 
 
 @router.post("", response_model=DeviceRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
 def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> DeviceRead:
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
-    validate_rack_placement(db, payload.site_id, payload.rack_id, payload.rack_u_position, payload.rack_u_height)
+    _validate_parent_hierarchy(db, None, payload.parent_device_id)
+    primary_ip = _validate_and_bind_primary_ip(db, None, payload.primary_ip_id)
+    rack_u_pos = payload.rack_u_position if payload.rack_id is not None else None
+    validate_rack_placement(db, payload.site_id, payload.rack_id, rack_u_pos, payload.rack_u_height)
     data = payload.model_dump()
+    data["name"] = data["name"].strip()
+    if not data["name"]:
+        raise HTTPException(status_code=400, detail="Device name cannot be empty.")
+    data["rack_u_position"] = rack_u_pos
     data["role"] = data["role"].strip()
     data["management_url"] = normalize_web_url(data.get("management_url"))
     if data.get("color") is not None:
@@ -176,6 +230,8 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
     d = Device(**data)
     db.add(d)
     db.flush()
+    if primary_ip is not None and primary_ip.device_id is None:
+        primary_ip.device_id = d.id
     log_change(db, "create", "device", d.id, f"Created device '{d.name}' ({d.role})")
     db.commit()
     return _to_read(db, _load_device(db, d.id))
@@ -187,13 +243,27 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
     if not d:
         raise HTTPException(status_code=404, detail="Device not found.")
     data = payload.model_dump(exclude_unset=True)
-    if data.get("parent_device_id") == device_id:
-        raise HTTPException(status_code=400, detail="A device cannot be its own parent.")
+    new_site_id = data.get("site_id", d.site_id)
+    if "site_id" in data and not db.get(Site, new_site_id):
+        raise HTTPException(status_code=404, detail="Site not found.")
+    if "name" in data and data["name"] is not None:
+        data["name"] = data["name"].strip()
+        if not data["name"]:
+            raise HTTPException(status_code=400, detail="Device name cannot be empty.")
+    if "parent_device_id" in data:
+        _validate_parent_hierarchy(db, device_id, data["parent_device_id"])
+    primary_ip = None
+    if "primary_ip_id" in data:
+        primary_ip = _validate_and_bind_primary_ip(db, device_id, data["primary_ip_id"])
+    effective_rack_id = data.get("rack_id", d.rack_id)
+    if effective_rack_id is None:
+        data["rack_u_position"] = None
+    effective_u_pos = data.get("rack_u_position", d.rack_u_position)
     validate_rack_placement(
         db,
-        site_id=data.get("site_id", d.site_id),
-        rack_id=data.get("rack_id", d.rack_id),
-        u_pos=data.get("rack_u_position", d.rack_u_position),
+        site_id=new_site_id,
+        rack_id=effective_rack_id,
+        u_pos=effective_u_pos,
         u_height=data.get("rack_u_height", d.rack_u_height),
         exclude_device_id=device_id,
     )
@@ -206,6 +276,8 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
         data["color"] = data["color"].strip() or None
     for k, v in data.items():
         setattr(d, k, v)
+    if primary_ip is not None and primary_ip.device_id is None:
+        primary_ip.device_id = d.id
     log_change(db, "update", "device", d.id, f"Updated device '{d.name}'")
     db.commit()
     return _to_read(db, _load_device(db, device_id))

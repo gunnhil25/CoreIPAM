@@ -1,30 +1,37 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import or_
+from sqlalchemy import String, cast, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services.auth import get_current_user
-from app.models import Device, IPAddress, Site, Subnet, VLAN, VPN, WirelessSSID
+from app.models import Device, IPAddress, Rack, Site, Subnet, VLAN, VPN, WirelessSSID
 from app.schemas import SearchResponse, SearchResultItem
+from app.services.auth import get_current_user
 
 router = APIRouter(tags=["search"])
 
 
+def _escape_like(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("/search", response_model=SearchResponse, dependencies=[Depends(get_current_user)])
 def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_db)) -> SearchResponse:
-    term = f"%{q.strip()}%"
+    cleaned = q.strip()
+    if not cleaned:
+        return SearchResponse(query=q, results=[])
+    term = f"%{_escape_like(cleaned)}%"
     results: list[SearchResultItem] = []
 
     for ip in (
         db.query(IPAddress)
         .filter(
             or_(
-                IPAddress.ip_address.ilike(term),
-                IPAddress.hostname.ilike(term),
-                IPAddress.mac_address.ilike(term),
-                IPAddress.description.ilike(term),
+                IPAddress.ip_address.ilike(term, escape="\\"),
+                IPAddress.hostname.ilike(term, escape="\\"),
+                IPAddress.mac_address.ilike(term, escape="\\"),
+                IPAddress.description.ilike(term, escape="\\"),
             )
         )
         .limit(10)
@@ -44,10 +51,10 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
         db.query(Device)
         .filter(
             or_(
-                Device.name.ilike(term),
-                Device.model.ilike(term),
-                Device.manufacturer.ilike(term),
-                Device.serial_number.ilike(term),
+                Device.name.ilike(term, escape="\\"),
+                Device.model.ilike(term, escape="\\"),
+                Device.manufacturer.ilike(term, escape="\\"),
+                Device.serial_number.ilike(term, escape="\\"),
             )
         )
         .limit(10)
@@ -63,7 +70,12 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    for sub in db.query(Subnet).filter(or_(Subnet.cidr.ilike(term), Subnet.description.ilike(term))).limit(8).all():
+    for sub in (
+        db.query(Subnet)
+        .filter(or_(Subnet.cidr.ilike(term, escape="\\"), Subnet.description.ilike(term, escape="\\")))
+        .limit(8)
+        .all()
+    ):
         results.append(
             SearchResultItem(
                 entity_type="subnet",
@@ -74,7 +86,16 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    for v in db.query(VLAN).filter(or_(VLAN.name.ilike(term), VLAN.description.ilike(term))).limit(8).all():
+    vlan_num_candidate = cleaned.lower().removeprefix("vlan").strip()
+    vlan_filters = [
+        VLAN.name.ilike(term, escape="\\"),
+        VLAN.description.ilike(term, escape="\\"),
+        cast(VLAN.vlan_id, String).ilike(term, escape="\\"),
+    ]
+    if vlan_num_candidate.isdigit():
+        vlan_filters.append(VLAN.vlan_id == int(vlan_num_candidate))
+
+    for v in db.query(VLAN).filter(or_(*vlan_filters)).limit(8).all():
         results.append(
             SearchResultItem(
                 entity_type="vlan",
@@ -85,7 +106,28 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    for s in db.query(Site).filter(or_(Site.name.ilike(term), Site.location.ilike(term))).limit(5).all():
+    for r in (
+        db.query(Rack)
+        .filter(or_(Rack.name.ilike(term, escape="\\"), Rack.description.ilike(term, escape="\\")))
+        .limit(5)
+        .all()
+    ):
+        results.append(
+            SearchResultItem(
+                entity_type="rack",
+                id=r.id,
+                title=r.name,
+                subtitle=r.description or f"{r.total_u_height}U rack",
+                href="/racks",
+            )
+        )
+
+    for s in (
+        db.query(Site)
+        .filter(or_(Site.name.ilike(term, escape="\\"), Site.location.ilike(term, escape="\\")))
+        .limit(5)
+        .all()
+    ):
         results.append(
             SearchResultItem(
                 entity_type="site",
@@ -96,7 +138,7 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    for w in db.query(WirelessSSID).filter(WirelessSSID.ssid.ilike(term)).limit(5).all():
+    for w in db.query(WirelessSSID).filter(WirelessSSID.ssid.ilike(term, escape="\\")).limit(5).all():
         results.append(
             SearchResultItem(
                 entity_type="wireless",
@@ -107,7 +149,12 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    for vpn in db.query(VPN).filter(or_(VPN.name.ilike(term), VPN.tunnel_subnet.ilike(term))).limit(5).all():
+    for vpn in (
+        db.query(VPN)
+        .filter(or_(VPN.name.ilike(term, escape="\\"), VPN.tunnel_subnet.ilike(term, escape="\\")))
+        .limit(5)
+        .all()
+    ):
         results.append(
             SearchResultItem(
                 entity_type="vpn",

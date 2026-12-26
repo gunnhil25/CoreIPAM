@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -16,11 +17,14 @@ from app.models import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 ALGORITHM = "HS256"
+# Cap concurrent scrypt calls (~16 MB each) so login bursts cannot spike LXC RAM
+_SCRYPT_SEMAPHORE = threading.Semaphore(2)
 
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    with _SCRYPT_SEMAPHORE:
+        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
     return f"scrypt${salt.hex()}${dk.hex()}"
 
 
@@ -33,7 +37,8 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
     salt = bytes.fromhex(salt_hex)
     expected = bytes.fromhex(hash_hex)
-    actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    with _SCRYPT_SEMAPHORE:
+        actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
     return hmac.compare_digest(actual, expected)
 
 

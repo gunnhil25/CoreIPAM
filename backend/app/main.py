@@ -3,12 +3,15 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
+from app.database import SessionLocal
 from app.migrations import run_migrations
 from app.routers import (
     auth,
@@ -29,11 +32,18 @@ from app.routers import (
     vpns,
     wireless,
 )
+from app.services.audit import prune_audit_logs
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     run_migrations()
+    with SessionLocal() as db:
+        try:
+            if prune_audit_logs(db) > 0:
+                db.commit()
+        except Exception:
+            db.rollback()
     yield
 
 
@@ -44,6 +54,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -51,6 +62,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_: Request, exc: IntegrityError) -> JSONResponse:
+    msg = str(getattr(exc, "orig", exc))
+    if "FOREIGN KEY" in msg.upper():
+        detail = "Operation failed because a referenced or dependent record still exists."
+    elif "UNIQUE" in msg.upper():
+        detail = "A record with the same unique identifier already exists."
+    else:
+        detail = "Database constraint violation."
+    return JSONResponse(status_code=409, content={"detail": detail})
+
 
 API_PREFIX = "/api/v1"
 for r in (
@@ -77,6 +101,7 @@ for r in (
 
 static_dir = Path(settings.static_dir)
 if static_dir.is_dir():
+    resolved_static = static_dir.resolve()
     assets_dir = static_dir / "assets"
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
@@ -86,9 +111,14 @@ if static_dir.is_dir():
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API endpoint not found")
         candidate = (static_dir / full_path).resolve()
-        if candidate.is_file() and str(candidate).startswith(str(static_dir.resolve())):
-            return FileResponse(str(candidate))
+        if full_path and candidate.is_file() and candidate.is_relative_to(resolved_static):
+            headers = (
+                {"Cache-Control": "public, max-age=31536000, immutable"}
+                if full_path.startswith("assets/")
+                else {"Cache-Control": "public, max-age=3600"}
+            )
+            return FileResponse(str(candidate), headers=headers)
         index_file = static_dir / "index.html"
         if index_file.is_file():
-            return FileResponse(str(index_file))
+            return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
         raise HTTPException(status_code=404, detail="Frontend build not found")

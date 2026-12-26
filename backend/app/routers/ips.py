@@ -96,7 +96,11 @@ def update_ip(ip_id: int, payload: IPAddressUpdate, db: Session = Depends(get_db
     rec = db.get(IPAddress, ip_id)
     if not rec:
         raise HTTPException(status_code=404, detail="IP address not found.")
+    old_device_id = rec.device_id
     data = payload.model_dump(exclude_unset=True)
+    if "device_id" in data and data["device_id"] is not None:
+        if not db.get(Device, data["device_id"]):
+            raise HTTPException(status_code=404, detail="Device not found.")
     new_subnet_id = data.get("subnet_id", rec.subnet_id)
     subnet = db.get(Subnet, new_subnet_id)
     if not subnet:
@@ -118,6 +122,10 @@ def update_ip(ip_id: int, payload: IPAddressUpdate, db: Session = Depends(get_db
         data["access_url"] = normalize_web_url(data["access_url"])
     for k, v in data.items():
         setattr(rec, k, v)
+    if old_device_id is not None and rec.device_id != old_device_id:
+        old_dev = db.get(Device, old_device_id)
+        if old_dev and old_dev.primary_ip_id == rec.id:
+            old_dev.primary_ip_id = None
     log_change(db, "update", "ip", rec.id, f"Updated IP {rec.ip_address}")
     db.commit()
     return _to_read(_load_ip(db, ip_id))
@@ -128,6 +136,11 @@ def delete_ip(ip_id: int, db: Session = Depends(get_db)) -> None:
     rec = db.get(IPAddress, ip_id)
     if not rec:
         raise HTTPException(status_code=404, detail="IP address not found.")
+    if rec.device_id is not None:
+        dev = db.get(Device, rec.device_id)
+        if dev and dev.primary_ip_id == rec.id:
+            dev.primary_ip_id = None
+            db.flush()
     addr = rec.ip_address
     db.delete(rec)
     log_change(db, "delete", "ip", ip_id, f"Released IP {addr}")
