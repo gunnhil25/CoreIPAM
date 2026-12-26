@@ -4,7 +4,7 @@
 **CoreIPAM** is a lightweight, self-hosted IPAM & Network Topology web application designed for homelabs (part of the Core suite alongside `CoreCapital`, `CoreNest`, and `CoreMenu`).
 
 - **Repository:** `https://github.com/gunnhil25/CoreIPAM` (branch `main`, pushed & tracking `origin/main`)
-- **Latest pushed commit:** `ec938a2` (`feat(frontend): add IPAM, rack elevation, topology, auth, users, and backup pages`)
+- **Latest pushed commit:** updated on next push (see `git log -n 5 --oneline`)
 - **Git author (local config):** `nicolas kim <111754839+gunnhil25@users.noreply.github.com>`
 - **Container image:** `ghcr.io/gunnhil25/coreipam:latest`
 
@@ -107,14 +107,25 @@ npm.cmd run dev
 ---
 
 ## Current Verification Status
-- `alembic upgrade head`: at `0003_add_ip_access_url`
-- `pytest -v`: **7/7 passed** (`2.35s`)
-- `npx.cmd tsc --noEmit` & `npm.cmd run build`: **0 errors**
+- `alembic upgrade head`: at current head
+- `pytest -v`: **16/16 passed**
+- `npx.cmd tsc --noEmit` & `npm.cmd run build`: **0 errors** (code-split: `38 KB` entry chunk, `~102 KB` initial gzip; `elkjs` / `@xyflow/react` / `html-to-image` lazy-loaded)
 
 ---
 
-## Suggested Next Steps
-- Add **Edit modals** to the remaining CRUD pages (`Sites`, `Racks`, `VLANs`, `Subnets`, `Links`, `Wireless`, `VPNs`) and a peer editor UI for VPNs (currently `IP Addresses`, `Devices`, `Subnet Grid`, and `Users` have edit modals).
-- Add optional **Cloud Backup Push** (Dropbox / Google Drive / WebDAV) matching `CoreNest` / `CoreCapital`.
-- Check the first **GitHub Actions** run on `gunnhil25/CoreIPAM` to confirm the GHCR image builds and publishes cleanly.
-- Optional future features: dual-stack IPv6 support, scheduled automatic server snapshots, or ICMP/ARP discovery import.
+## Recent Session Completed (2026-12-26)
+- **Topology Enhancements:** Undo/Redo stack + `Ctrl+Z`/`Ctrl+Y`, Snap-to-Grid (`20px`) & Obsidian-style Snap-to-Objects alignment guides, aligned background grid dots with snap coordinates, custom layout preset, live color preview, lazy `elkjs` & `html-to-image` loading, `React.memo` nodes, dynamic role filter, Tagged VLAN editing in inspector, and theme-aware PNG/SVG exports.
+- **UI/UX, Theme & Navigation:** Animated hamburger collapsible sidebar (`Ctrl+B` / `Cmd+B`), WCAG contrast text color helper (`utils/color.ts`) for bright VLAN badges/headers, Tailwind v4 `@custom-variant dark` fix, flash-free light/dark boot script, GPU-only micro-interactions (`transform`/`opacity`), `ToastContext`, `ConfirmModal`, safe external URL helper (`utils/url.ts`), full keyboard nav in `Ctrl+K` global search, RBAC guards across all 13 pages, and route-level code splitting.
+- **Backend & Proxmox LXC Efficiency:** SQLite WAL/LXC tuning (`pool_size=2`, `busy_timeout=5000`, `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=-8000`), `GZipMiddleware` + immutable asset caching, `scrypt` concurrency semaphore (`Semaphore(2)`), N+1 query fixes across `/sites`, `/devices`, `/dashboard`, `/topology/layout`, `.meta` sidecars for snapshots, `audit_logs` retention pruning (2,000 rows), relational/domain invariant fixes (`IntegrityError` -> `409`, cycle checks, cross-site validation, DHCP pool skipping in `next_available_ip`, rack shrink check, link self-loop block, primary IP auto-clear), non-root `Dockerfile`, slim `backend/requirements-prod.txt`, 60s healthcheck, `--no-access-log`.
+
+---
+
+## Saved Next Steps (Resume Here)
+Prioritized roadmap for a Proxmox LXC homelab admin (pick which to implement next):
+1. **Proxmox VE API Read-Only Sync:** One-click pull using a read-only `PVEAuditor` token to discover nodes, QEMU VMs, and LXC containers (VMID, status, parent node, MACs, IPs) — zero background polling daemon.
+2. **1-Click Local DNS & Static DHCP Config Export:** `/api/v1/export/{hosts,dnsmasq,unbound,pihole}` generated from existing IPs, hostnames, MACs, and gateways.
+3. **Scoped API Tokens + Atomic `POST /api/v1/subnets/{id}/allocate-next`:** For Terraform/OpenTofu, Ansible, or Proxmox hookscripts.
+4. **Native Bare-Metal Proxmox LXC Installer:** `deploy/proxmox-lxc/install.sh` + `coreipam.service` (`MemoryMax=128M`, ~35–45 MB idle RAM without Docker-in-LXC overhead).
+5. **On-Demand Subnet Liveness Sweep:** Manual ping/ARP/TCP check on `/subnets/:id` recording `last_seen_at` to spot zombie static IPs.
+6. **Trusted Reverse-Proxy SSO Header (`Remote-User`) + Audit `actor` Column:** Seamless Authelia/Authentik/Tailscale login with per-user audit attribution.
+7. **Cleanup / Refactors:** Merge `DeviceRoleOption` into `OptionItem` (`category="device_role"`), offer native SQLite `.db` backup snapshot download (preserving `users`), lazy-load collapsed grids on `/grids` with `IntersectionObserver`, add paginated `GET /api/v1/audit-logs` drawer in Settings, retire unused `IPAddress.ip_int`, and clean up unused `TopologyView.annotations` JSON field.
