@@ -100,7 +100,7 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
 
   return (
     <div
-      className={`min-w-[196px] max-w-[240px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
+      className={`min-w-[200px] max-w-[240px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
         selected || highlighted
           ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-indigo-500/20'
           : 'hover:border-indigo-500/70'
@@ -226,7 +226,7 @@ export const WirelessNode: React.FC<NodeProps> = ({ data, selected }) => {
   const dimmed = Boolean(data._dimmed);
   return (
     <div
-      className={`min-w-[165px] rounded-xl border border-violet-500/40 bg-violet-500/10 px-3 py-2 shadow-sm transition-all ${
+      className={`min-w-[180px] rounded-xl border border-violet-500/40 bg-violet-500/10 px-3 py-2 shadow-sm transition-all ${
         selected ? 'ring-2 ring-violet-400/50' : ''
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >
@@ -249,7 +249,7 @@ export const VPNNode: React.FC<NodeProps> = ({ data, selected }) => {
   const dimmed = Boolean(data._dimmed);
   return (
     <div
-      className={`min-w-[175px] rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 shadow-sm transition-all ${
+      className={`min-w-[180px] rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 shadow-sm transition-all ${
         selected ? 'ring-2 ring-amber-400/50' : ''
       } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
     >

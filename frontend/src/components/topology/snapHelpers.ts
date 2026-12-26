@@ -27,6 +27,27 @@ export function snapValueToGrid(value: number, gridSize = GRID_SIZE): number {
   return Math.round(value / gridSize) * gridSize;
 }
 
+export function getParentRootOffset(
+  parentId: string | null | undefined,
+  allNodes: Node[]
+): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  if (!parentId) return { x, y };
+  const byId = new Map(allNodes.map((n) => [n.id, n]));
+  let currId: string | null | undefined = parentId;
+  const seen = new Set<string>();
+  while (currId && !seen.has(currId)) {
+    seen.add(currId);
+    const parent = byId.get(currId);
+    if (!parent) break;
+    x += parent.position.x;
+    y += parent.position.y;
+    currId = parent.parentId;
+  }
+  return { x, y };
+}
+
 export function getNodeDimensions(node: Node): { width: number; height: number } {
   const measuredW = typeof node.measured?.width === 'number' && node.measured.width > 0 ? node.measured.width : null;
   const measuredH = typeof node.measured?.height === 'number' && node.measured.height > 0 ? node.measured.height : null;
@@ -157,21 +178,7 @@ export function computeObjectSnap(
   );
 
   // Compute root-space offset if dragged nodes are nested inside a parent group
-  let offsetX = 0;
-  let offsetY = 0;
-  if (sharedParentId) {
-    const byId = new Map(allNodes.map((n) => [n.id, n]));
-    let currId: string | null | undefined = sharedParentId;
-    const seen = new Set<string>();
-    while (currId && !seen.has(currId)) {
-      seen.add(currId);
-      const parent = byId.get(currId);
-      if (!parent) break;
-      offsetX += parent.position.x;
-      offsetY += parent.position.y;
-      currId = parent.parentId;
-    }
-  }
+  const { x: offsetX, y: offsetY } = getParentRootOffset(sharedParentId, allNodes);
 
   if (snappedX && bestSnapXLine !== null) {
     let startY = snappedDragBox.top;

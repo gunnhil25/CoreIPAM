@@ -62,6 +62,7 @@ import {
 import { CANVAS_NODE_TYPES, CARD_COLOR_SWATCHES } from '../components/topology/CanvasNodes';
 import {
   computeObjectSnap,
+  getParentRootOffset,
   GRID_SIZE,
   SnapGuideLine,
   snapValueToGrid,
@@ -440,25 +441,38 @@ const TopologyCanvasInner: React.FC = () => {
         guides = snap.guides;
       }
 
+      const parentOffset = getParentRootOffset(draggedItems[0].node.parentId, currentNodes);
+
       if (!snappedX && snapToGrid) {
-        const anchorX = draggedItems[0].nextPos.x;
-        dx = snapValueToGrid(anchorX) - anchorX;
+        const anchorAbsX = draggedItems[0].nextPos.x + parentOffset.x;
+        dx = snapValueToGrid(anchorAbsX) - anchorAbsX;
       }
       if (!snappedY && snapToGrid) {
-        const anchorY = draggedItems[0].nextPos.y;
-        dy = snapValueToGrid(anchorY) - anchorY;
+        const anchorAbsY = draggedItems[0].nextPos.y + parentOffset.y;
+        dy = snapValueToGrid(anchorAbsY) - anchorAbsY;
       }
 
       setSnapGuides(guides);
+
+      const appliedDx = snappedX || snapToGrid ? dx : 0;
+      const appliedDy = snappedY || snapToGrid ? dy : 0;
 
       const adjustedChanges = changes.map((c) => {
         if (c.type !== 'position' || !c.dragging || !c.position) return c;
         return {
           ...c,
           position: {
-            x: c.position.x + (snappedX || snapToGrid ? dx : 0),
-            y: c.position.y + (snappedY || snapToGrid ? dy : 0),
+            x: c.position.x + appliedDx,
+            y: c.position.y + appliedDy,
           },
+          ...(c.positionAbsolute
+            ? {
+                positionAbsolute: {
+                  x: c.positionAbsolute.x + appliedDx,
+                  y: c.positionAbsolute.y + appliedDy,
+                },
+              }
+            : {}),
         };
       });
 
@@ -1861,7 +1875,12 @@ const TopologyCanvasInner: React.FC = () => {
           nodeTypes={CANVAS_NODE_TYPES}
           fitView
         >
-          <Background gap={GRID_SIZE} size={snapToGrid ? 1.4 : 1} color="var(--border)" />
+          <Background
+            gap={GRID_SIZE}
+            size={snapToGrid ? 1.5 : 1}
+            offset={(GRID_SIZE + (snapToGrid ? 1.5 : 1)) / 2}
+            color="var(--border)"
+          />
           {snapGuides.length > 0 && (
             <ViewportPortal>
               <svg
