@@ -19,8 +19,7 @@ import {
   useReactFlow,
   ViewportPortal,
 } from '@xyflow/react';
-import ELK from 'elkjs/lib/elk.bundled.js';
-import { toPng, toSvg } from 'html-to-image';
+import '@xyflow/react/dist/style.css';
 import {
   AlignHorizontalDistributeCenter,
   AlignVerticalDistributeCenter,
@@ -48,8 +47,11 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
 import {
   AnnotationKind,
+  DeviceRoleOption,
   LayoutDirection,
   OptionItem,
   Site,
@@ -77,7 +79,13 @@ import {
   SaveViewModal,
 } from '../components/topology/CanvasModals';
 
-const elk = new ELK();
+let elkInstancePromise: Promise<any> | null = null;
+function getElk() {
+  if (!elkInstancePromise) {
+    elkInstancePromise = import('elkjs/lib/elk.bundled.js').then((m) => new m.default());
+  }
+  return elkInstancePromise;
+}
 
 const MAX_UNDO_HISTORY = 50;
 
@@ -194,7 +202,7 @@ function styleEdge(
   };
 }
 
-function annotationToNode(a: TopologyAnnotation): Node {
+function annotationToNode(a: TopologyAnnotation, canEdit = true): Node {
   return {
     id: `ann-${a.id}`,
     type: a.kind === 'note' ? 'noteNode' : 'zoneNode',
@@ -207,6 +215,7 @@ function annotationToNode(a: TopologyAnnotation): Node {
       label: a.label,
       text: a.text || '',
       color: a.color,
+      _canEdit: canEdit,
     },
   };
 }
@@ -265,6 +274,7 @@ async function layoutWithElk(
     edges: rawEdges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   };
 
+  const elk = await getElk();
   const laidOut = await elk.layout(graph);
   const posMap = new Map<string, { x: number; y: number; width?: number; height?: number }>();
 
@@ -292,6 +302,8 @@ async function layoutWithElk(
 
 const TopologyCanvasInner: React.FC = () => {
   const { user } = useAuth();
+  const { theme } = useTheme();
+  const toast = useToast();
   const canEdit = user?.role === 'admin' || user?.role === 'editor';
   const { fitView } = useReactFlow();
 
@@ -337,7 +349,24 @@ const TopologyCanvasInner: React.FC = () => {
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [views, setViews] = useState<TopologyView[]>([]);
   const [linkTypeOptions, setLinkTypeOptions] = useState<OptionItem[]>([]);
+  const [roleOptions, setRoleOptions] = useState<string[]>([
+    'router',
+    'switch',
+    'firewall',
+    'ap',
+    'server',
+    'vm',
+    'lxc',
+    'container',
+    'nas',
+    'iot',
+    'workstation',
+  ]);
   const [activeViewId, setActiveViewId] = useState('');
+  const pendingViewRef = useRef<{
+    positions?: Record<string, { x: number; y: number }>;
+    dir?: LayoutDirection;
+  } | null>(null);
 
   const [scopeKey, setScopeKey] = useState('');
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -503,16 +532,20 @@ const TopologyCanvasInner: React.FC = () => {
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const loadMeta = useCallback(async () => {
-    const [s, v, tv, lto] = await Promise.all([
+    const [s, v, tv, lto, ro] = await Promise.all([
       api.get<Site[]>('/sites'),
       api.get<VLAN[]>('/vlans'),
       api.get<TopologyView[]>('/topology/views'),
       api.get<OptionItem[]>('/options?category=link_type'),
+      api.get<DeviceRoleOption[]>('/devices/roles'),
     ]);
     setSites(s);
     setVlans(v);
     setViews(tv);
     setLinkTypeOptions(lto);
+    if (ro.length > 0) {
+      setRoleOptions(ro.map((r) => r.name));
+    }
   }, []);
 
   useEffect(() => {
@@ -572,7 +605,7 @@ const TopologyCanvasInner: React.FC = () => {
       const visibleIds = new Set(rawNodes.map((n) => n.id));
       rawEdges = rawEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
 
-      const annNodes = showZones ? (res.annotations || []).map(annotationToNode) : [];
+      const annNodes = showZones ? (res.annotations || []).map((a) => annotationToNode(a, canEdit)) : [];
       const combined = [...annNodes, ...rawNodes];
 
       if (overridePositions && Object.keys(overridePositions).length > 0) {
@@ -633,11 +666,17 @@ const TopologyCanvasInner: React.FC = () => {
         return positioned;
       }
     },
-    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, setNodes, setEdges]
+    [mode, siteId, vlanId, role, ipStack, showWireless, showVpns, showZones, canEdit, setNodes, setEdges]
   );
 
   useEffect(() => {
-    loadTopology(false).catch(() => {});
+    const pending = pendingViewRef.current;
+    pendingViewRef.current = null;
+    if (pending) {
+      loadTopology(false, pending.positions, pending.dir).catch(() => {});
+    } else {
+      loadTopology(false).catch(() => {});
+    }
   }, [loadTopology]);
 
   // Compute focus/spotlight visual state, IP visibility flag, and live edge styles
@@ -1307,6 +1346,9 @@ const TopologyCanvasInner: React.FC = () => {
       });
       setHasSavedLayout(true);
       setLayoutPreset('CUSTOM');
+      toast.success('Saved topology layout');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save layout');
     } finally {
       setSaving(false);
     }
@@ -1318,7 +1360,7 @@ const TopologyCanvasInner: React.FC = () => {
     );
     const beforePreset = layoutPreset;
     if (scopeKey && canEdit) {
-      await api.del(`/topology/layout?mode=${mode}&scope_key=${encodeURIComponent(scopeKey)}`);
+      await api.del(`/topology/layout?mode=${mode}&scope_key=${encodeURIComponent(scopeKey)}`).catch(() => {});
     }
     setHasSavedLayout(false);
     setLayoutPreset(layoutDirRef.current);
@@ -1382,6 +1424,8 @@ const TopologyCanvasInner: React.FC = () => {
     if (!viewId) return;
     const view = views.find((v) => String(v.id) === viewId);
     if (!view) return;
+    pendingViewRef.current = { positions: view.positions, dir: view.layout_direction };
+    layoutDirRef.current = view.layout_direction;
     setMode(view.view_mode);
     setLayoutDir(view.layout_direction);
     setSiteId(String(view.filters?.site_id || ''));
@@ -1391,9 +1435,14 @@ const TopologyCanvasInner: React.FC = () => {
     if (typeof view.filters?.show_wireless === 'boolean') setShowWireless(view.filters.show_wireless);
     if (typeof view.filters?.show_vpns === 'boolean') setShowVpns(view.filters.show_vpns);
     if (typeof view.filters?.show_zones === 'boolean') setShowZones(view.filters.show_zones);
-    setTimeout(() => {
-      loadTopology(false, view.positions, view.layout_direction).catch(() => {});
-    }, 50);
+    // If filters/mode happen to match current state (so loadTopology dep didn't change), trigger directly
+    queueMicrotask(() => {
+      if (pendingViewRef.current) {
+        const pending = pendingViewRef.current;
+        pendingViewRef.current = null;
+        loadTopology(false, pending.positions, pending.dir).catch(() => {});
+      }
+    });
   };
 
   const handleSaveNamedView = async (name: string, description: string) => {
@@ -1422,21 +1471,38 @@ const TopologyCanvasInner: React.FC = () => {
   };
 
   const handleDeleteNamedView = async (id: number) => {
-    await api.del(`/topology/views/${id}`);
-    if (String(id) === activeViewId) setActiveViewId('');
-    await loadMeta();
+    try {
+      await api.del(`/topology/views/${id}`);
+      if (String(id) === activeViewId) setActiveViewId('');
+      toast.success('Deleted saved view');
+      await loadMeta();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete view');
+    }
   };
 
   const handleExport = async (fmt: 'png' | 'svg') => {
     if (!wrapperRef.current) return;
-    const dataUrl =
-      fmt === 'png'
-        ? await toPng(wrapperRef.current, { backgroundColor: '#0b0d12' })
-        : await toSvg(wrapperRef.current, { backgroundColor: '#0b0d12' });
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `coreipam-canvas-${mode}.${fmt}`;
-    a.click();
+    try {
+      const { toPng, toSvg } = await import('html-to-image');
+      const bg = theme === 'dark' ? '#0a0d14' : '#f4f6fb';
+      const filter = (el: HTMLElement) => {
+        const cls = el?.classList;
+        if (!cls) return true;
+        return !cls.contains('react-flow__controls') && !cls.contains('react-flow__minimap') && !cls.contains('canvas-hud-exclude');
+      };
+      const dataUrl =
+        fmt === 'png'
+          ? await toPng(wrapperRef.current, { backgroundColor: bg, filter })
+          : await toSvg(wrapperRef.current, { backgroundColor: bg, filter });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `coreipam-canvas-${mode}.${fmt}`;
+      a.click();
+      toast.success(`Exported ${fmt.toUpperCase()}`);
+    } catch (err: any) {
+      toast.error(err.message || `Failed to export ${fmt.toUpperCase()}`);
+    }
   };
 
   const deviceCount = nodes.filter((n) => n.type === 'deviceNode').length;
@@ -1587,15 +1653,15 @@ const TopologyCanvasInner: React.FC = () => {
               >
                 <Save className="w-3.5 h-3.5" /> Save
               </button>
+              <button
+                onClick={handleResetLayout}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                title="Reset to auto-layout"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
             </>
           )}
-          <button
-            onClick={handleResetLayout}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
-            title="Auto-layout nodes"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
           <button
             onClick={() => handleExport('png')}
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border bg-[var(--surface)] hover:bg-[var(--surface-2)]"
@@ -1660,7 +1726,7 @@ const TopologyCanvasInner: React.FC = () => {
           </select>
           <select value={role} onChange={(e) => setRole(e.target.value)} className="px-2 py-1.5 rounded-lg border bg-[var(--surface)]">
             <option value="">All roles</option>
-            {['router', 'switch', 'ap', 'server', 'vm', 'lxc', 'nas', 'iot', 'workstation'].map((r) => (
+            {roleOptions.map((r) => (
               <option key={r} value={r}>{r}</option>
             ))}
           </select>
@@ -1698,7 +1764,7 @@ const TopologyCanvasInner: React.FC = () => {
             onClick={() => setSnapToGrid((v) => !v)}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
               snapToGrid
-                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-medium'
                 : 'bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
             }`}
             title={`Snap dragged items to ${GRID_SIZE}px grid`}
@@ -1709,7 +1775,7 @@ const TopologyCanvasInner: React.FC = () => {
             onClick={() => setSnapToObjects((v) => !v)}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
               snapToObjects
-                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-medium'
                 : 'bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
             }`}
             title="Snap dragged items to nearby objects with alignment guides"
@@ -1738,7 +1804,7 @@ const TopologyCanvasInner: React.FC = () => {
           {focusNodeId && (
             <button
               onClick={() => setFocusNodeId(null)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40 font-medium"
             >
               <Crosshair className="w-3 h-3" /> Clear Focus <X className="w-3 h-3" />
             </button>
@@ -1755,7 +1821,7 @@ const TopologyCanvasInner: React.FC = () => {
               onClick={toggle as () => void}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors ${
                 active
-                  ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
+                  ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-medium'
                   : 'bg-[var(--surface)] text-[var(--fg-muted)]'
               }`}
             >
@@ -1769,7 +1835,7 @@ const TopologyCanvasInner: React.FC = () => {
       <div ref={wrapperRef} className="relative flex-1 rounded-xl border bg-[var(--surface)] overflow-hidden min-h-[420px]">
         {/* Floating Multi-Selection Alignment & Color Toolbar */}
         {selectedAlignableNodes.length >= 2 && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border bg-[var(--surface)]/95 backdrop-blur shadow-xl text-xs">
+          <div className="canvas-hud-exclude absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border bg-[var(--surface)]/95 backdrop-blur shadow-xl text-xs">
             <span className="text-[11px] font-mono text-[var(--fg-muted)] px-1">
               {selectedAlignableNodes.length} selected
             </span>
@@ -1936,7 +2002,7 @@ const TopologyCanvasInner: React.FC = () => {
         </ReactFlow>
 
         {/* Bottom-left Legend & Stats HUD */}
-        <div className="absolute bottom-3 left-14 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg border bg-[var(--surface)]/90 backdrop-blur text-[10px] text-[var(--fg-muted)] max-w-[calc(100%-96px)] overflow-x-auto">
+        <div className="canvas-hud-exclude absolute bottom-3 left-14 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg border bg-[var(--surface)]/90 backdrop-blur text-[10px] text-[var(--fg-muted)] max-w-[calc(100%-96px)] overflow-x-auto">
           <span className="font-mono text-[var(--fg)] shrink-0">{deviceCount} devices · {edges.length} links</span>
           <span className="opacity-30 shrink-0">|</span>
           {(linkTypeOptions.length > 0
@@ -1948,9 +2014,10 @@ const TopologyCanvasInner: React.FC = () => {
               <button
                 key={lt}
                 type="button"
-                onClick={() => setLinkStylesOpen(true)}
-                className="inline-flex items-center gap-1.5 shrink-0 hover:text-[var(--fg)] transition-colors"
-                title={`Configure ${lt} line style`}
+                disabled={!canEdit}
+                onClick={() => canEdit && setLinkStylesOpen(true)}
+                className="inline-flex items-center gap-1.5 shrink-0 hover:text-[var(--fg)] transition-colors disabled:cursor-default"
+                title={canEdit ? `Configure ${lt} line style` : `${lt} link`}
               >
                 <svg width="18" height="6" viewBox="0 0 18 6" className="shrink-0">
                   <line

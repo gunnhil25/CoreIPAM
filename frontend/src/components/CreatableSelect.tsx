@@ -26,11 +26,19 @@ export const CreatableSelect: React.FC<CreatableSelectProps> = ({
     new Set([...options, ...(value && !options.includes(value) ? [value] : [])])
   );
 
+  // If value matches an existing preset option (e.g. modal reopened for another item), exit custom mode
   useEffect(() => {
-    if (value && options.includes(value) && customMode) {
-      // Keep custom mode only while user is actively typing
+    if (customMode && value && options.includes(value)) {
+      setCustomMode(false);
     }
   }, [value, options, customMode]);
+
+  // If not in custom mode and value is empty while options exist, sync state to options[0]
+  useEffect(() => {
+    if (!customMode && !value && options.length > 0) {
+      onChange(options[0]);
+    }
+  }, [customMode, value, options, onChange]);
 
   if (customMode) {
     return (

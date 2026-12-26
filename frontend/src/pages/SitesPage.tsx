@@ -1,8 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { Site } from '../types';
 import { Modal } from '../components/Modal';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { EmptyState } from '../components/EmptyState';
 import {
   CustomFieldEntry,
@@ -13,9 +17,15 @@ import {
 } from '../components/CustomFieldsEditor';
 
 export const SitesPage: React.FC = () => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+
   const [sites, setSites] = useState<Site[]>([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Site | null>(null);
+  const [deletingSite, setDeletingSite] = useState<Site | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
@@ -25,7 +35,7 @@ export const SitesPage: React.FC = () => {
   const load = async () => setSites(await api.get<Site[]>('/sites'));
 
   useEffect(() => {
-    load().catch(() => {});
+    load().catch((err) => toast.error(err.message));
   }, []);
 
   const openCreate = () => {
@@ -53,15 +63,17 @@ export const SitesPage: React.FC = () => {
     setError('');
     try {
       const payload = {
-        name,
-        location: location || null,
-        description: description || null,
+        name: name.trim(),
+        location: location.trim() || null,
+        description: description.trim() || null,
         custom_fields: entriesToRecord(customFields),
       };
       if (editing) {
         await api.put(`/sites/${editing.id}`, payload);
+        toast.success(`Updated site "${payload.name}"`);
       } else {
         await api.post('/sites', payload);
+        toast.success(`Created site "${payload.name}"`);
       }
       setOpen(false);
       setEditing(null);
@@ -71,10 +83,19 @@ export const SitesPage: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('Delete this site and all resources inside it?')) return;
-    await api.del(`/sites/${id}`);
-    await load();
+  const handleConfirmDelete = async () => {
+    if (!deletingSite) return;
+    setDeleteBusy(true);
+    try {
+      await api.del(`/sites/${deletingSite.id}`);
+      toast.success(`Deleted site "${deletingSite.name}"`);
+      setDeletingSite(null);
+      await load();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete site');
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   return (
@@ -82,68 +103,151 @@ export const SitesPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Sites</h1>
-          <p className="text-xs text-[var(--fg-muted)]">Physical locations or cloud regions</p>
+          <p className="text-xs text-[var(--fg-muted)]">Physical homelab locations or cloud regions</p>
         </div>
-        <button onClick={openCreate} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium">
-          <Plus className="w-3.5 h-3.5" /> Add Site
-        </button>
+        {canEdit && (
+          <button
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium shadow-sm active:scale-[0.98] transition-all"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Site
+          </button>
+        )}
       </div>
 
       {sites.length === 0 ? (
         <EmptyState title="No sites" description="Create your first site (e.g. Home Lab or Cloud VPS)." />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 stagger-grid">
           {sites.map((s) => (
-            <div key={s.id} className="rounded-xl border bg-[var(--surface)] p-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold">{s.name}</h3>
-                  <p className="text-xs text-[var(--fg-muted)] mt-0.5">{s.location || 'No location'}</p>
+            <div key={s.id} className="rounded-2xl border bg-[var(--surface)] p-4 card-interactive flex flex-col justify-between">
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">{s.name}</h3>
+                    <p className="text-xs text-[var(--fg-muted)] mt-0.5 inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3 opacity-70" />
+                      {s.location || 'No location'}
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => openEdit(s)}
+                        className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
+                        title="Edit Site"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setDeletingSite(s)}
+                        className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-rose-500 hover:bg-rose-500/15 transition-colors"
+                        title="Delete Site"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-1">
-                  <button onClick={() => openEdit(s)} className="p-1 text-[var(--fg-muted)] hover:text-[var(--fg)]" title="Edit Site">
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button onClick={() => handleDelete(s.id)} className="p-1 text-[var(--fg-muted)] hover:text-rose-400" title="Delete Site">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {s.description && <p className="text-xs text-[var(--fg-muted)] mt-2">{s.description}</p>}
+                <CustomFieldsBadges fields={s.custom_fields} />
               </div>
-              {s.description && <p className="text-xs text-[var(--fg-muted)] mt-2">{s.description}</p>}
-              <CustomFieldsBadges fields={s.custom_fields} />
+
               <div className="grid grid-cols-4 gap-2 mt-4 pt-3 border-t text-center text-[11px]">
-                <div><div className="font-semibold font-mono">{s.rack_count}</div><div className="text-[var(--fg-muted)]">Racks</div></div>
-                <div><div className="font-semibold font-mono">{s.vlan_count}</div><div className="text-[var(--fg-muted)]">VLANs</div></div>
-                <div><div className="font-semibold font-mono">{s.subnet_count}</div><div className="text-[var(--fg-muted)]">Subnets</div></div>
-                <div><div className="font-semibold font-mono">{s.device_count}</div><div className="text-[var(--fg-muted)]">Devices</div></div>
+                <Link to="/racks" className="rounded-lg py-1 hover:bg-[var(--surface-2)] transition-colors">
+                  <div className="font-semibold font-mono text-sm">{s.rack_count}</div>
+                  <div className="text-[var(--fg-muted)]">Racks</div>
+                </Link>
+                <Link to="/vlans" className="rounded-lg py-1 hover:bg-[var(--surface-2)] transition-colors">
+                  <div className="font-semibold font-mono text-sm">{s.vlan_count}</div>
+                  <div className="text-[var(--fg-muted)]">VLANs</div>
+                </Link>
+                <Link to="/subnets" className="rounded-lg py-1 hover:bg-[var(--surface-2)] transition-colors">
+                  <div className="font-semibold font-mono text-sm">{s.subnet_count}</div>
+                  <div className="text-[var(--fg-muted)]">Subnets</div>
+                </Link>
+                <Link to="/devices" className="rounded-lg py-1 hover:bg-[var(--surface-2)] transition-colors">
+                  <div className="font-semibold font-mono text-sm">{s.device_count}</div>
+                  <div className="text-[var(--fg-muted)]">Devices</div>
+                </Link>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      <Modal open={open} onClose={() => { setOpen(false); setEditing(null); }} title={editing ? `Edit ${editing.name}` : 'Add Site'}>
+      <Modal
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          setEditing(null);
+        }}
+        title={editing ? `Edit ${editing.name}` : 'Add Site'}
+      >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
-          {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
+          {error && (
+            <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+              {error}
+            </div>
+          )}
           <label className="block">
             <span className="text-[var(--fg-muted)]">Name *</span>
-            <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Home Lab" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            <input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Home Lab"
+              className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+            />
           </label>
           <label className="block">
             <span className="text-[var(--fg-muted)]">Location</span>
-            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Main Residence" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            <input
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="Main Residence"
+              className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+            />
           </label>
           <label className="block">
             <span className="text-[var(--fg-muted)]">Description</span>
-            <input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+            />
           </label>
           <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => { setOpen(false); setEditing(null); }} className="px-3 py-1.5 rounded-lg border">Cancel</button>
-            <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">{editing ? 'Save Changes' : 'Create Site'}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setEditing(null);
+              }}
+              className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-medium">
+              {editing ? 'Save Changes' : 'Create Site'}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={!!deletingSite}
+        title={deletingSite ? `Delete "${deletingSite.name}"?` : 'Delete Site'}
+        description={
+          deletingSite
+            ? `Deleting "${deletingSite.name}" will permanently remove ${deletingSite.rack_count} racks, ${deletingSite.vlan_count} VLANs, ${deletingSite.subnet_count} subnets, and ${deletingSite.device_count} devices inside it.`
+            : ''
+        }
+        busy={deleteBusy}
+        onConfirm={handleConfirmDelete}
+        onClose={() => setDeletingSite(null)}
+      />
     </div>
   );
 };

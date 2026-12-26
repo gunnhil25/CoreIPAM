@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DeviceRoleOption } from '../types';
@@ -21,6 +21,15 @@ export const ManageRolesModal: React.FC<ManageRolesModalProps> = ({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editValue, setEditValue] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setError('');
+      setEditingId(null);
+      setEditValue('');
+      setNewRole('');
+    }
+  }, [open]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +81,7 @@ export const ManageRolesModal: React.FC<ManageRolesModalProps> = ({
         </p>
 
         {error && (
-          <div className="p-2 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">
+          <div className="p-2 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
             {error}
           </div>
         )}
@@ -117,7 +126,7 @@ export const ManageRolesModal: React.FC<ManageRolesModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSaveEdit(r)}
-                      className="p-1 rounded text-emerald-400 hover:bg-emerald-500/15"
+                      className="p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15"
                       title="Save"
                     >
                       <Check className="w-3.5 h-3.5" />

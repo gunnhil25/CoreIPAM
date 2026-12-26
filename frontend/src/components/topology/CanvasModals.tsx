@@ -164,12 +164,14 @@ export const QuickAddDeviceModal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    setError('');
+    setSiteId(defaultSiteId || (sites[0] ? String(sites[0].id) : ''));
     api.get<DeviceRoleOption[]>('/devices/roles').then((items) => {
       const names = items.map((i) => i.name);
       setRoleOpts(names);
-      setRole(names[0] ?? '');
+      setRole(names[0] ?? 'server');
     }).catch(() => {});
-  }, [open]);
+  }, [open, defaultSiteId, sites]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,7 +251,9 @@ export const QuickAddDeviceModal: React.FC<{
                   type="button"
                   key={c}
                   onClick={() => setColor(c)}
-                  className={`w-5 h-5 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-transparent'}`}
+                  className={`w-5 h-5 rounded-full border ${
+                    color === c ? 'scale-110 ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--surface)]' : ''
+                  }`}
                   style={{ backgroundColor: c }}
                 />
               ))}
@@ -329,7 +333,9 @@ export const AddAnnotationModal: React.FC<{
                 type="button"
                 key={c}
                 onClick={() => setColor(c)}
-                className={`w-6 h-6 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-transparent'}`}
+                className={`w-6 h-6 rounded-full border ${
+                  color === c ? 'scale-110 ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--surface)]' : ''
+                }`}
                 style={{ backgroundColor: c }}
               />
             ))}

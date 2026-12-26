@@ -2,11 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Edge, Node } from '@xyflow/react';
 import { Crosshair, ExternalLink, Palette, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
+import { useToast } from '../../context/ToastContext';
 import { DeviceRole, DeviceRoleOption, LinkType, OptionItem, VLAN } from '../../types';
 import { SlideDrawer } from '../SlideDrawer';
+import { ConfirmModal } from '../ConfirmModal';
 import { Badge } from '../Badge';
 import { CustomFieldsBadges } from '../CustomFieldsEditor';
 import { CreatableSelect } from '../CreatableSelect';
+import { toExternalHref } from '../../utils/url';
 import { CARD_COLOR_SWATCHES } from './CanvasNodes';
 
 interface CanvasInspectorProps {
@@ -33,9 +36,11 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   onDeviceColorChange,
   onMutated,
 }) => {
+  const toast = useToast();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [confirmKind, setConfirmKind] = useState<'device' | 'link' | 'annotation' | null>(null);
 
   // Device edit fields
   const [devName, setDevName] = useState('');
@@ -58,6 +63,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   const [srcIface, setSrcIface] = useState('');
   const [dstIface, setDstIface] = useState('');
   const [untaggedVlanId, setUntaggedVlanId] = useState('');
+  const [taggedVlanIds, setTaggedVlanIds] = useState<number[]>([]);
   const [linkNotes, setLinkNotes] = useState('');
 
   // Annotation edit fields
@@ -84,6 +90,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
       setSrcIface(String(selectedEdge.data.source_interface || ''));
       setDstIface(String(selectedEdge.data.target_interface || ''));
       setUntaggedVlanId(selectedEdge.data.untagged_vlan_id ? String(selectedEdge.data.untagged_vlan_id) : '');
+      setTaggedVlanIds(Array.isArray(selectedEdge.data.tagged_vlan_ids) ? (selectedEdge.data.tagged_vlan_ids as number[]) : []);
       setLinkNotes(String(selectedEdge.data.notes || ''));
     }
   }, [selectedNode, selectedEdge]);
@@ -120,10 +127,19 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
 
   const handleDeleteDevice = async () => {
     if (!selectedNode?.data?.device_id) return;
-    if (!confirm(`Delete device '${selectedNode.data.label}' and its links?`)) return;
-    await api.del(`/devices/${selectedNode.data.device_id}`);
-    await onMutated();
-    onClose();
+    setSaving(true);
+    try {
+      await api.del(`/devices/${selectedNode.data.device_id}`);
+      toast.success(`Deleted device "${selectedNode.data.label}"`);
+      setConfirmKind(null);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+      setConfirmKind(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveLink = async (e: React.FormEvent) => {
@@ -132,14 +148,19 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
     setSaving(true);
     setError('');
     try {
+      const cleanTagged = untaggedVlanId
+        ? taggedVlanIds.filter((id) => String(id) !== untaggedVlanId)
+        : taggedVlanIds;
       await api.put(`/links/${selectedEdge.data.link_id}`, {
         link_type: linkType,
         speed: speed || null,
         source_interface: srcIface,
         target_interface: dstIface,
         untagged_vlan_id: untaggedVlanId ? Number(untaggedVlanId) : null,
+        tagged_vlan_ids: cleanTagged,
         notes: linkNotes || null,
       });
+      toast.success('Updated link');
       setEditing(false);
       await onMutated();
       onClose();
@@ -152,10 +173,19 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
 
   const handleDeleteLink = async () => {
     if (!selectedEdge?.data?.link_id) return;
-    if (!confirm('Delete this link?')) return;
-    await api.del(`/links/${selectedEdge.data.link_id}`);
-    await onMutated();
-    onClose();
+    setSaving(true);
+    try {
+      await api.del(`/links/${selectedEdge.data.link_id}`);
+      toast.success('Deleted link');
+      setConfirmKind(null);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+      setConfirmKind(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveAnnotation = async (e: React.FormEvent) => {
@@ -181,9 +211,19 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
 
   const handleDeleteAnnotation = async () => {
     if (!selectedNode?.data?.annotation_id) return;
-    await api.del(`/topology/annotations/${selectedNode.data.annotation_id}`);
-    await onMutated();
-    onClose();
+    setSaving(true);
+    try {
+      await api.del(`/topology/annotations/${selectedNode.data.annotation_id}`);
+      toast.success('Deleted annotation');
+      setConfirmKind(null);
+      await onMutated();
+      onClose();
+    } catch (err: any) {
+      setError(err.message);
+      setConfirmKind(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const open = Boolean(selectedNode || selectedEdge);
@@ -201,7 +241,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   return (
     <SlideDrawer open={open} onClose={onClose} title={title} subtitle={subtitle}>
       <div className="space-y-4 text-xs">
-        {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
+        {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">{error}</div>}
 
         {selectedNode?.data?.kind === 'device' && !editing && (
           <>
@@ -221,8 +261,8 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                     <Pencil className="w-3.5 h-3.5" /> Quick Edit
                   </button>
                   <button
-                    onClick={handleDeleteDevice}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                    onClick={() => setConfirmKind('device')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Delete
                   </button>
@@ -266,10 +306,10 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                       key={c}
                       type="button"
                       onClick={() => handleQuickColorChange(c)}
-                      className={`w-5 h-5 rounded-full border-2 transition-transform ${
+                      className={`w-5 h-5 rounded-full border transition-transform ${
                         devColor.toLowerCase() === c.toLowerCase()
-                          ? 'border-white scale-110 ring-2 ring-indigo-500/50'
-                          : 'border-transparent hover:scale-110'
+                          ? 'scale-110 ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--surface)]'
+                          : 'hover:scale-110'
                       }`}
                       style={{ backgroundColor: c }}
                       title={c}
@@ -299,12 +339,12 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               </div>
             )}
 
-            {Boolean(selectedNode.data.management_url) && (
+            {Boolean(toExternalHref(String(selectedNode.data.management_url || ''))) && (
               <a
-                href={String(selectedNode.data.management_url)}
+                href={toExternalHref(String(selectedNode.data.management_url))!}
                 target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600 font-medium"
               >
                 Open Management URL <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -314,22 +354,25 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               <div className="border-t pt-3">
                 <div className="text-[var(--fg-muted)] font-medium mb-2">Assigned IPv4 / IPv6 Addresses</div>
                 <div className="space-y-1.5">
-                  {selectedNode.data.ips.map((ip: any) => (
-                    <div key={ip.id} className="flex items-center justify-between gap-2 font-mono bg-[var(--surface-2)] rounded px-2.5 py-1.5">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <span className={`text-[9px] font-sans font-semibold px-1 rounded ${ip.ip_version === 6 ? 'bg-teal-500/20 text-teal-300' : 'bg-indigo-500/20 text-indigo-300'}`}>
-                          v{ip.ip_version || 4}
+                  {selectedNode.data.ips.map((ip: any) => {
+                    const ipHref = toExternalHref(ip.access_url);
+                    return (
+                      <div key={ip.id} className="flex items-center justify-between gap-2 font-mono bg-[var(--surface-2)] rounded px-2.5 py-1.5">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className={`text-[9px] font-sans font-semibold px-1 rounded ${ip.ip_version === 6 ? 'bg-teal-500/20 text-teal-700 dark:text-teal-300' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'}`}>
+                            v{ip.ip_version || 4}
+                          </span>
+                          <span className="truncate">{ip.ip_address}</span>
+                          {ipHref && (
+                            <a href={ipHref} target="_blank" rel="noopener noreferrer" className="text-[var(--accent-fg)] hover:underline shrink-0" title={ipHref}>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
                         </span>
-                        <span className="truncate">{ip.ip_address}</span>
-                        {ip.access_url && (
-                          <a href={ip.access_url} target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 shrink-0" title={ip.access_url}>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </span>
-                      <span className="text-[10px] text-[var(--fg-muted)] shrink-0">{ip.interface_name || ip.status}</span>
-                    </div>
-                  ))}
+                        <span className="text-[10px] text-[var(--fg-muted)] shrink-0">{ip.interface_name || ip.status}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -385,8 +428,10 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                     key={c}
                     type="button"
                     onClick={() => setDevColor(c)}
-                    className={`w-5 h-5 rounded-full border-2 ${
-                      devColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
+                    className={`w-5 h-5 rounded-full border ${
+                      devColor.toLowerCase() === c.toLowerCase()
+                        ? 'scale-110 ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--surface)]'
+                        : ''
                     }`}
                     style={{ backgroundColor: c }}
                   />
@@ -427,7 +472,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
             </label>
             {canEdit && (
               <div className="flex items-center justify-between pt-2">
-                <button type="button" onClick={handleDeleteAnnotation} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">
+                <button type="button" onClick={() => setConfirmKind('annotation')} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10">
                   <Trash2 className="w-3.5 h-3.5" /> Delete
                 </button>
                 <button type="submit" disabled={saving} className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white">Save</button>
@@ -470,7 +515,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                 <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] hover:border-indigo-500">
                   <Pencil className="w-3.5 h-3.5" /> Edit Link
                 </button>
-                <button onClick={handleDeleteLink} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">
+                <button onClick={() => setConfirmKind('link')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10">
                   <Trash2 className="w-3.5 h-3.5" /> Delete Link
                 </button>
               </div>
@@ -531,6 +576,33 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                   {vlans.map((v) => <option key={v.id} value={v.id}>VLAN {v.vlan_id} · {v.name}</option>)}
                 </select>
               </label>
+              {vlans.length > 0 && (
+                <div className="col-span-2">
+                  <span className="text-[var(--fg-muted)]">Tagged VLANs</span>
+                  <div className="flex flex-wrap gap-1.5 mt-1">
+                    {vlans
+                      .filter((v) => String(v.id) !== untaggedVlanId)
+                      .map((v) => (
+                        <button
+                          type="button"
+                          key={v.id}
+                          onClick={() =>
+                            setTaggedVlanIds((prev) =>
+                              prev.includes(v.id) ? prev.filter((x) => x !== v.id) : [...prev, v.id]
+                            )
+                          }
+                          className={`px-2 py-0.5 rounded border text-[11px] font-mono transition-colors ${
+                            taggedVlanIds.includes(v.id)
+                              ? 'bg-indigo-500/20 border-indigo-500 text-indigo-700 dark:text-indigo-300 font-semibold'
+                              : 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                          }`}
+                        >
+                          {v.vlan_id} · {v.name}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
               <label className="block col-span-2">
                 <span className="text-[var(--fg-muted)]">Notes</span>
                 <textarea rows={2} value={linkNotes} onChange={(e) => setLinkNotes(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
@@ -549,6 +621,31 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={confirmKind !== null}
+        title={
+          confirmKind === 'device'
+            ? `Delete "${selectedNode?.data?.label || 'device'}"?`
+            : confirmKind === 'link'
+            ? 'Delete Link?'
+            : 'Delete Canvas Annotation?'
+        }
+        description={
+          confirmKind === 'device'
+            ? 'This will remove the device and its attached links. Assigned IPs will be preserved as unassigned.'
+            : confirmKind === 'link'
+            ? 'Remove this L1/L2 connection from your inventory and topology?'
+            : 'Remove this annotation from the canvas?'
+        }
+        busy={saving}
+        onConfirm={() => {
+          if (confirmKind === 'device') return handleDeleteDevice();
+          if (confirmKind === 'link') return handleDeleteLink();
+          return handleDeleteAnnotation();
+        }}
+        onClose={() => setConfirmKind(null)}
+      />
     </SlideDrawer>
   );
 };

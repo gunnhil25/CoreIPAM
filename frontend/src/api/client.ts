@@ -49,6 +49,10 @@ export const api = {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${BASE}${path}`, { headers });
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      window.dispatchEvent(new Event('coreipam:unauthorized'));
+    }
     if (!res.ok) {
       let message = `Download failed (${res.status})`;
       try {

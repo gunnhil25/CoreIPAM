@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Network,
@@ -64,6 +64,7 @@ const AnimatedHamburgerIcon: React.FC<{ collapsed: boolean }> = ({ collapsed }) 
 export const Layout: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const { user, authEnabled, logout } = useAuth();
+  const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -340,7 +341,9 @@ export const Layout: React.FC = () => {
         </header>
 
         <main className="flex-1 p-4 lg:p-6 min-w-0">
-          <Outlet />
+          <div key={location.pathname} className="page-enter h-full">
+            <Outlet />
+          </div>
         </main>
       </div>
 

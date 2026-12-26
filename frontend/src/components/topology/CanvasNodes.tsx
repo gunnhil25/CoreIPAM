@@ -43,16 +43,17 @@ export const CARD_COLOR_SWATCHES = [
 const VIRTUAL_ROLES = new Set(['vm', 'lxc', 'container', 'docker', 'pod', 'k8s', 'kubernetes', 'virtual', 'jail']);
 
 const ROLE_ACCENT: Record<string, string> = {
-  router: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
-  switch: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
-  ap: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
-  server: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
-  nas: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-  vm: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed',
-  lxc: 'bg-teal-500/15 text-teal-400 border-teal-500/40 border-dashed',
-  container: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed',
-  iot: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-  workstation: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
+  router: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
+  switch: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
+  firewall: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30',
+  ap: 'bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30',
+  server: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30',
+  nas: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+  vm: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border-cyan-500/40 border-dashed',
+  lxc: 'bg-teal-500/15 text-teal-700 dark:text-teal-400 border-teal-500/40 border-dashed',
+  container: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border-cyan-500/40 border-dashed',
+  iot: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+  workstation: 'bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-500/30',
 };
 
 interface DeviceIpItem {
@@ -69,7 +70,11 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
   const role = String(data.role || 'server');
   const isVirtual = VIRTUAL_ROLES.has(role.toLowerCase()) || Boolean(data.parent_device_id);
   const Icon = ROLE_ICON[role.toLowerCase()] || (isVirtual ? Cpu : Server);
-  const accent = ROLE_ACCENT[role.toLowerCase()] || (isVirtual ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/40 border-dashed' : 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30');
+  const accent =
+    ROLE_ACCENT[role.toLowerCase()] ||
+    (isVirtual
+      ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border-cyan-500/40 border-dashed'
+      : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30');
   const vlans = Array.isArray(data.vlans) ? (data.vlans as Array<{ id: number; vlan_id: number; color: string }>) : [];
   const rawIps = Array.isArray(data.ips) ? (data.ips as DeviceIpItem[]) : [];
   const primaryIp = data.primary_ip ? String(data.primary_ip) : null;
@@ -158,7 +163,7 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
                       setIpsExpanded((v) => !v);
                     }}
                     title={allIpsTooltip}
-                    className="nodrag nopan text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/30 border border-indigo-500/30 shrink-0"
+                    className="nodrag nopan text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/30 border border-indigo-500/30 shrink-0"
                   >
                     {ipsExpanded ? '−' : `+${extraIps.length}`}
                   </button>
@@ -274,7 +279,7 @@ export const ZoneNode: React.FC<NodeProps> = ({ data, selected }) => {
       className="w-full h-full rounded-2xl border-2 border-dashed p-2.5 select-none"
       style={{ borderColor: color, backgroundColor: `${color}14` }}
     >
-      <NodeResizer isVisible={selected} minWidth={140} minHeight={90} color={color} />
+      <NodeResizer isVisible={Boolean(selected && data._canEdit !== false)} minWidth={140} minHeight={90} color={color} />
       <div
         className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded"
         style={{ backgroundColor: color, color: getContrastTextColor(color) }}
@@ -295,7 +300,7 @@ export const NoteNode: React.FC<NodeProps> = ({ data, selected }) => {
       className="w-full h-full rounded-xl border bg-[var(--surface)] shadow-md overflow-hidden flex flex-col"
       style={{ borderColor: `${color}88` }}
     >
-      <NodeResizer isVisible={selected} minWidth={150} minHeight={90} color={color} />
+      <NodeResizer isVisible={Boolean(selected && data._canEdit !== false)} minWidth={150} minHeight={90} color={color} />
       <div
         className="px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold"
         style={{ backgroundColor: color, color: getContrastTextColor(color) }}
@@ -311,10 +316,10 @@ export const NoteNode: React.FC<NodeProps> = ({ data, selected }) => {
 };
 
 export const CANVAS_NODE_TYPES = {
-  deviceNode: DeviceNode,
-  groupNode: GroupNode,
-  wirelessNode: WirelessNode,
-  vpnNode: VPNNode,
-  zoneNode: ZoneNode,
-  noteNode: NoteNode,
+  deviceNode: React.memo(DeviceNode),
+  groupNode: React.memo(GroupNode),
+  wirelessNode: React.memo(WirelessNode),
+  vpnNode: React.memo(VPNNode),
+  zoneNode: React.memo(ZoneNode),
+  noteNode: React.memo(NoteNode),
 };

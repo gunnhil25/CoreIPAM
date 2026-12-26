@@ -22,17 +22,27 @@ export const SlideDrawer: React.FC<SlideDrawerProps> = ({ open, onClose, title, 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px] modal-backdrop-enter"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-md h-full border-l bg-[var(--surface)] shadow-2xl flex flex-col"
+        className="w-full max-w-md h-full border-l bg-[var(--surface)] shadow-2xl flex flex-col drawer-panel-enter"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
       >
         <div className="flex items-start justify-between px-5 py-4 border-b">
           <div>
-            <h3 className="text-base font-semibold">{title}</h3>
+            <h3 className="text-base font-semibold tracking-tight">{title}</h3>
             {subtitle && <p className="text-xs text-[var(--fg-muted)] mt-0.5">{subtitle}</p>}
           </div>
-          <button onClick={onClose} className="p-1 rounded-md text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
+            aria-label="Close drawer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>

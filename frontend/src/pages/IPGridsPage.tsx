@@ -9,6 +9,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import {
   Device,
   IPStatus,
@@ -19,18 +21,20 @@ import {
   VLAN,
 } from '../types';
 import { Modal } from '../components/Modal';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { Badge } from '../components/Badge';
 import { EmptyState } from '../components/EmptyState';
 import { getContrastTextColor } from '../utils/color';
+import { toExternalHref } from '../utils/url';
 
 const SLOT_STYLE: Record<SubnetGridSlot['status'], string> = {
-  free: 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:border-emerald-400 hover:text-emerald-400',
-  static: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
-  dhcp: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
-  dhcp_pool: 'bg-sky-500/8 text-sky-400/70 border-sky-500/25 hover:border-sky-400',
-  reserved: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  deprecated: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-  gateway: 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50',
+  free: 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300',
+  static: 'bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 border-indigo-500/45 font-semibold',
+  dhcp: 'bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-500/45 font-semibold',
+  dhcp_pool: 'bg-sky-500/10 text-sky-700 dark:text-sky-300/80 border-sky-500/30 hover:border-sky-500',
+  reserved: 'bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-500/45 font-semibold',
+  deprecated: 'bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-500/45',
+  gateway: 'bg-emerald-500/25 text-emerald-900 dark:text-emerald-200 border-emerald-500/50 font-semibold',
   network: 'bg-slate-500/15 text-[var(--fg-muted)] border-dashed opacity-60 cursor-not-allowed',
   broadcast: 'bg-slate-500/15 text-[var(--fg-muted)] border-dashed opacity-60 cursor-not-allowed',
 };
@@ -43,12 +47,18 @@ function shortSlotLabel(ip: string, ipVersion: 4 | 6): string {
 }
 
 export const IPGridsPage: React.FC = () => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+
   const [subnets, setSubnets] = useState<Subnet[]>([]);
   const [grids, setGrids] = useState<Record<number, SubnetGridResponse>>({});
   const [sites, setSites] = useState<Site[]>([]);
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmReleaseOpen, setConfirmReleaseOpen] = useState(false);
+  const [releaseBusy, setReleaseBusy] = useState(false);
 
   // Filters & sorting
   const [search, setSearch] = useState('');
@@ -56,9 +66,30 @@ export const IPGridsPage: React.FC = () => {
   const [vlanFilter, setVlanFilter] = useState('');
   const [ipVerFilter, setIpVerFilter] = useState<'all' | '4' | '6'>('all');
   const [statusFilter, setStatusFilter] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>('vlan');
-  const [compact, setCompact] = useState(false);
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
+    try {
+      return (localStorage.getItem('coreipam_grids_sort') as SortKey) || 'vlan';
+    } catch {
+      return 'vlan';
+    }
+  });
+  const [compact, setCompact] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('coreipam_grids_compact') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('coreipam_grids_sort', sortBy);
+      localStorage.setItem('coreipam_grids_compact', String(compact));
+    } catch {
+      // ignore storage errors
+    }
+  }, [sortBy, compact]);
 
   // Slot allocate/edit modal state
   const [activeSubnet, setActiveSubnet] = useState<Subnet | null>(null);
@@ -109,13 +140,18 @@ export const IPGridsPage: React.FC = () => {
   }, []);
 
   const reloadSubnetGrid = async (subnetId: number, page = 0) => {
-    const g = await api.get<SubnetGridResponse>(`/subnets/${subnetId}/grid?page=${page}`);
-    setGrids((prev) => ({ ...prev, [subnetId]: g }));
-    setSubnets((prev) => prev.map((s) => (s.id === subnetId ? g.subnet : s)));
+    try {
+      const g = await api.get<SubnetGridResponse>(`/subnets/${subnetId}/grid?page=${page}`);
+      setGrids((prev) => ({ ...prev, [subnetId]: g }));
+      setSubnets((prev) => prev.map((s) => (s.id === subnetId ? g.subnet : s)));
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to load subnet grid');
+    }
   };
 
   const openSlot = (subnet: Subnet, slot: SubnetGridSlot) => {
     if (slot.status === 'network' || slot.status === 'broadcast') return;
+    if (!canEdit && !slot.ip_record_id && slot.status !== 'gateway') return;
     setError('');
     setActiveSubnet(subnet);
     setCustomIpMode(false);
@@ -168,8 +204,10 @@ export const IPGridsPage: React.FC = () => {
       };
       if (selectedSlot.ip_record_id) {
         await api.put(`/ips/${selectedSlot.ip_record_id}`, payload);
+        toast.success(`Updated ${payload.ip_address}`);
       } else {
         await api.post('/ips', payload);
+        toast.success(`Allocated ${payload.ip_address}`);
       }
       const currentPage = grids[activeSubnet.id]?.page || 0;
       setSelectedSlot(null);
@@ -181,10 +219,20 @@ export const IPGridsPage: React.FC = () => {
 
   const handleReleaseSlot = async () => {
     if (!activeSubnet || !selectedSlot?.ip_record_id) return;
-    const currentPage = grids[activeSubnet.id]?.page || 0;
-    await api.del(`/ips/${selectedSlot.ip_record_id}`);
-    setSelectedSlot(null);
-    await reloadSubnetGrid(activeSubnet.id, currentPage);
+    setReleaseBusy(true);
+    try {
+      const currentPage = grids[activeSubnet.id]?.page || 0;
+      const releasedIp = selectedSlot.ip;
+      await api.del(`/ips/${selectedSlot.ip_record_id}`);
+      toast.success(`Released ${releasedIp}`);
+      setConfirmReleaseOpen(false);
+      setSelectedSlot(null);
+      await reloadSubnetGrid(activeSubnet.id, currentPage);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to release IP');
+    } finally {
+      setReleaseBusy(false);
+    }
   };
 
   const queryLower = search.trim().toLowerCase();
@@ -373,15 +421,15 @@ export const IPGridsPage: React.FC = () => {
                       {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
                     </button>
                     <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                         sub.ip_version === 6
-                          ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
-                          : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                          ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30'
+                          : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
                       }`}
                     >
                       v{sub.ip_version}
                     </span>
-                    <Link to={`/subnets/${sub.id}`} className="font-mono text-sm font-semibold text-indigo-400 hover:underline">
+                    <Link to={`/subnets/${sub.id}`} className="font-mono text-sm font-semibold text-[var(--accent-fg)] hover:underline">
                       {sub.cidr}
                     </Link>
                     {sub.vlan_tag != null && (
@@ -419,7 +467,7 @@ export const IPGridsPage: React.FC = () => {
                       )}
                     </div>
                     {sub.next_available_ip && (
-                      <span className="font-mono text-[11px] text-emerald-400 hidden md:inline">
+                      <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hidden md:inline">
                         Next: {sub.next_available_ip}
                       </span>
                     )}
@@ -444,7 +492,7 @@ export const IPGridsPage: React.FC = () => {
                         </button>
                       </div>
                     )}
-                    {g && !g.supports_grid && (
+                    {canEdit && g && !g.supports_grid && (
                       <button
                         onClick={() => openQuickAllocateV6(sub)}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500 hover:bg-indigo-600 text-white text-[11px] font-medium"
@@ -528,13 +576,43 @@ export const IPGridsPage: React.FC = () => {
         open={!!selectedSlot}
         onClose={() => setSelectedSlot(null)}
         title={
-          selectedSlot?.ip_record_id
+          !canEdit
+            ? `IP Details — ${selectedSlot?.ip}`
+            : selectedSlot?.ip_record_id
             ? `Edit ${selectedSlot.ip}`
             : `Allocate ${customIpMode ? `in ${activeSubnet?.cidr}` : selectedSlot?.ip}`
         }
       >
+        {!canEdit && selectedSlot ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div><div className="text-[var(--fg-muted)]">IP Address</div><div className="font-mono font-medium mt-0.5">{selectedSlot.ip}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Status</div><div className="mt-0.5"><Badge label={selectedSlot.status} tone={selectedSlot.status} /></div></div>
+              <div><div className="text-[var(--fg-muted)]">Hostname</div><div className="font-mono mt-0.5">{selectedSlot.hostname || '—'}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Device</div><div className="mt-0.5">{selectedSlot.device_name || '—'}</div></div>
+              <div><div className="text-[var(--fg-muted)]">MAC</div><div className="font-mono mt-0.5">{selectedSlot.mac_address || '—'}</div></div>
+              <div><div className="text-[var(--fg-muted)]">Interface</div><div className="font-mono mt-0.5">{selectedSlot.interface_name || '—'}</div></div>
+            </div>
+            {selectedSlot.description && (
+              <div><div className="text-[var(--fg-muted)]">Description</div><div className="mt-0.5">{selectedSlot.description}</div></div>
+            )}
+            <div className="flex items-center justify-between pt-2">
+              {toExternalHref(selectedSlot.access_url) ? (
+                <a
+                  href={toExternalHref(selectedSlot.access_url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-[var(--accent-fg)] hover:bg-indigo-500/20"
+                >
+                  Open WebGUI <ExternalLink className="w-3 h-3" />
+                </a>
+              ) : <span />}
+              <button type="button" onClick={() => setSelectedSlot(null)} className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]">Close</button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSaveSlot} className="space-y-3 text-xs">
-          {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30">{error}</div>}
+          {error && <div className="p-2.5 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">{error}</div>}
           <div className="grid grid-cols-2 gap-3">
             {customIpMode && (
               <label className="block col-span-2">
@@ -581,29 +659,40 @@ export const IPGridsPage: React.FC = () => {
           </div>
           <div className="flex items-center justify-between pt-2">
             <div className="flex items-center gap-2">
-              {selectedSlot?.access_url && (
+              {toExternalHref(selectedSlot?.access_url) && (
                 <a
-                  href={selectedSlot.access_url}
+                  href={toExternalHref(selectedSlot?.access_url)!}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-[var(--accent-fg)] hover:bg-indigo-500/20"
                 >
                   Open WebGUI <ExternalLink className="w-3 h-3" />
                 </a>
               )}
               {selectedSlot?.ip_record_id && (
-                <button type="button" onClick={handleReleaseSlot} className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/15">
+                <button type="button" onClick={() => setConfirmReleaseOpen(true)} className="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/15">
                   Release IP
                 </button>
               )}
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setSelectedSlot(null)} className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-2)]">Cancel</button>
-              <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600">Save</button>
+              <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600 font-medium">Save</button>
             </div>
           </div>
         </form>
+        )}
       </Modal>
+
+      <ConfirmModal
+        open={confirmReleaseOpen}
+        title={selectedSlot ? `Release ${selectedSlot.ip}?` : 'Release IP'}
+        description="This IP address allocation will be freed back to the subnet pool."
+        confirmLabel="Release IP"
+        busy={releaseBusy}
+        onConfirm={handleReleaseSlot}
+        onClose={() => setConfirmReleaseOpen(false)}
+      />
     </div>
   );
 };
