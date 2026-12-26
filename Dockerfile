@@ -20,15 +20,17 @@ RUN pip install --no-cache-dir -r requirements-prod.txt
 COPY backend/ ./
 COPY --from=frontend-builder /build/frontend/dist /app/static
 
-RUN useradd -r -u 10001 -s /usr/sbin/nologin coreipam \
+RUN sed -i 's/\r$//' /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh \
+    && useradd -r -u 10001 -s /usr/sbin/nologin coreipam \
     && mkdir -p /data \
     && chown -R coreipam:coreipam /data /app
 
-USER coreipam
 VOLUME ["/data"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')" || exit 1
 
+ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log"]

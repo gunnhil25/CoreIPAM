@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -37,7 +38,11 @@ from app.services.audit import prune_audit_logs
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    run_migrations()
+    try:
+        run_migrations()
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("CoreIPAM startup migration failed")
+        raise
     with SessionLocal() as db:
         try:
             if prune_audit_logs(db) > 0:
