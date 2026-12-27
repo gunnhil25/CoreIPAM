@@ -35,6 +35,7 @@ def _to_read(db: Session, d: Device, child_count_override: int | None = None) ->
         manufacturer=d.manufacturer,
         model=d.model,
         serial_number=d.serial_number,
+        mac_address=d.mac_address,
         site_id=d.site_id,
         rack_id=d.rack_id,
         rack_u_position=d.rack_u_position,
@@ -224,6 +225,8 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
     data["rack_u_position"] = rack_u_pos
     data["role"] = data["role"].strip()
     data["management_url"] = normalize_web_url(data.get("management_url"))
+    if data.get("mac_address") is not None:
+        data["mac_address"] = data["mac_address"].strip() or None
     if data.get("color") is not None:
         data["color"] = data["color"].strip() or None
     _ensure_role_option(db, data["role"])
@@ -272,6 +275,8 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
         _ensure_role_option(db, data["role"])
     if "management_url" in data:
         data["management_url"] = normalize_web_url(data["management_url"])
+    if "mac_address" in data and data["mac_address"] is not None:
+        data["mac_address"] = data["mac_address"].strip() or None
     if "color" in data and data["color"] is not None:
         data["color"] = data["color"].strip() or None
     for k, v in data.items():

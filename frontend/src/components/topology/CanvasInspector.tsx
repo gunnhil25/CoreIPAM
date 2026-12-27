@@ -45,6 +45,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   // Device edit fields
   const [devName, setDevName] = useState('');
   const [devRole, setDevRole] = useState<DeviceRole>('server');
+  const [devMacAddress, setDevMacAddress] = useState('');
   const [devMgmtUrl, setDevMgmtUrl] = useState('');
   const [devColor, setDevColor] = useState('');
   const [devNotes, setDevNotes] = useState('');
@@ -77,6 +78,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
     if (selectedNode?.data?.kind === 'device') {
       setDevName(String(selectedNode.data.label || ''));
       setDevRole((selectedNode.data.role as DeviceRole) || 'server');
+      setDevMacAddress(String(selectedNode.data.mac_address || ''));
       setDevMgmtUrl(String(selectedNode.data.management_url || ''));
       setDevColor(selectedNode.data.color ? String(selectedNode.data.color) : '');
       setDevNotes(String(selectedNode.data.notes || ''));
@@ -104,6 +106,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
       await api.put(`/devices/${selectedNode.data.device_id}`, {
         name: devName,
         role: devRole,
+        mac_address: devMacAddress.trim() || null,
         management_url: devMgmtUrl || null,
         color: devColor || null,
         notes: devNotes || null,
@@ -275,6 +278,12 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               <div><div className="text-[var(--fg-muted)]">Primary IP</div><div className="font-mono mt-0.5 truncate">{String(selectedNode.data.primary_ip || '—')}</div></div>
               <div><div className="text-[var(--fg-muted)]">Site</div><div className="mt-0.5">{String(selectedNode.data.site_name || '—')}</div></div>
               <div><div className="text-[var(--fg-muted)]">Rack</div><div className="mt-0.5">{String(selectedNode.data.rack_label || '—')}</div></div>
+              {Boolean(selectedNode.data.mac_address) && (
+                <div className="col-span-2">
+                  <div className="text-[var(--fg-muted)]">MAC Address</div>
+                  <div className="font-mono mt-0.5">{String(selectedNode.data.mac_address)}</div>
+                </div>
+              )}
               {Boolean(selectedNode.data.manufacturer || selectedNode.data.model) && (
                 <div className="col-span-2">
                   <div className="text-[var(--fg-muted)]">Hardware</div>
@@ -404,6 +413,10 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                 options={roleOpts}
                 placeholder="e.g. firewall, pdu..."
               />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">MAC Address</span>
+              <input value={devMacAddress} onChange={(e) => setDevMacAddress(e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
             </label>
             <label className="block">
               <span className="text-[var(--fg-muted)]">Management URL</span>

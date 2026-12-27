@@ -158,6 +158,7 @@ export const QuickAddDeviceModal: React.FC<{
   const [siteId, setSiteId] = useState(defaultSiteId || (sites[0] ? String(sites[0].id) : ''));
   const [manufacturer, setManufacturer] = useState('');
   const [model, setModel] = useState('');
+  const [macAddress, setMacAddress] = useState('');
   const [managementUrl, setManagementUrl] = useState('');
   const [color, setColor] = useState('');
   const [error, setError] = useState('');
@@ -188,10 +189,11 @@ export const QuickAddDeviceModal: React.FC<{
         site_id: Number(targetSite),
         manufacturer: manufacturer || null,
         model: model || null,
+        mac_address: macAddress.trim() || null,
         management_url: managementUrl || null,
         color: color || null,
       });
-      setName(''); setManufacturer(''); setModel(''); setManagementUrl(''); setColor('');
+      setName(''); setManufacturer(''); setModel(''); setMacAddress(''); setManagementUrl(''); setColor('');
       await onCreated();
       onClose();
     } catch (err: any) {
@@ -232,7 +234,11 @@ export const QuickAddDeviceModal: React.FC<{
             <span className="text-[var(--fg-muted)]">Model</span>
             <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="USW-Aggregation" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)]" />
           </label>
-          <label className="block col-span-2">
+          <label className="block">
+            <span className="text-[var(--fg-muted)]">MAC Address</span>
+            <input value={macAddress} onChange={(e) => setMacAddress(e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
+          </label>
+          <label className="block">
             <span className="text-[var(--fg-muted)]">Management URL</span>
             <input value={managementUrl} onChange={(e) => setManagementUrl(e.target.value)} placeholder="https://10.10.10.5" className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono" />
           </label>

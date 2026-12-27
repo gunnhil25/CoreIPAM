@@ -93,6 +93,7 @@ export const DevicesPage: React.FC = () => {
   const [manufacturer, setManufacturer] = useState('');
   const [model, setModel] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
+  const [macAddress, setMacAddress] = useState('');
   const [mgmtUrl, setMgmtUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
@@ -154,6 +155,7 @@ export const DevicesPage: React.FC = () => {
     setManufacturer('');
     setModel('');
     setSerialNumber('');
+    setMacAddress('');
     setMgmtUrl('');
     setNotes('');
     setCustomFields([]);
@@ -175,6 +177,7 @@ export const DevicesPage: React.FC = () => {
     setManufacturer(d.manufacturer || '');
     setModel(d.model || '');
     setSerialNumber(d.serial_number || '');
+    setMacAddress(d.mac_address || '');
     setMgmtUrl(d.management_url || '');
     setNotes(d.notes || '');
     setCustomFields(recordToEntries(d.custom_fields));
@@ -202,6 +205,7 @@ export const DevicesPage: React.FC = () => {
         manufacturer: manufacturer.trim() || null,
         model: model.trim() || null,
         serial_number: serialNumber.trim() || null,
+        mac_address: macAddress.trim() || null,
         management_url: mgmtUrl.trim() || null,
         notes: notes.trim() || null,
         custom_fields: entriesToRecord(customFields),
@@ -244,6 +248,7 @@ export const DevicesPage: React.FC = () => {
       (!roleFilter || d.role === roleFilter) &&
       (d.name.toLowerCase().includes(search.toLowerCase()) ||
         (d.primary_ip_address || '').includes(search) ||
+        (d.mac_address || '').toLowerCase().includes(search.toLowerCase()) ||
         (d.model || '').toLowerCase().includes(search.toLowerCase()) ||
         (d.parent_device_name || '').toLowerCase().includes(search.toLowerCase()) ||
         (d.management_url || '').toLowerCase().includes(search.toLowerCase()))
@@ -260,6 +265,7 @@ export const DevicesPage: React.FC = () => {
             <th className="px-4 py-2.5 font-medium">Name</th>
             <th className="px-4 py-2.5 font-medium">Role</th>
             <th className="px-4 py-2.5 font-medium">Primary IP</th>
+            <th className="px-4 py-2.5 font-medium">MAC Address</th>
             <th className="px-4 py-2.5 font-medium">Access Link</th>
             {variant !== 'virtual' && <th className="px-4 py-2.5 font-medium">Site / Rack</th>}
             {variant !== 'virtual' && <th className="px-4 py-2.5 font-medium">Hardware</th>}
@@ -342,6 +348,27 @@ export const DevicesPage: React.FC = () => {
                         }}
                         className="p-0.5 rounded text-[var(--fg-muted)] hover:text-[var(--fg)] opacity-60 hover:opacity-100"
                         title="Copy IP"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--fg-muted)]">
+                  {d.mac_address ? (
+                    <span className="inline-flex items-center gap-1">
+                      <span>{d.mac_address}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (await copyToClipboard(d.mac_address!)) {
+                            toast.info(`Copied ${d.mac_address}`);
+                          }
+                        }}
+                        className="p-0.5 rounded text-[var(--fg-muted)] hover:text-[var(--fg)] opacity-60 hover:opacity-100"
+                        title="Copy MAC"
                       >
                         <Copy className="w-3 h-3" />
                       </button>
@@ -436,7 +463,7 @@ export const DevicesPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search devices, IPs, hosts, or URLs..."
+            placeholder="Search devices, IPs, MACs, hosts, or URLs..."
             className="w-full sm:w-64 px-3 py-2 rounded-lg border bg-[var(--surface)] text-xs outline-none"
           />
           <select
@@ -721,6 +748,15 @@ export const DevicesPage: React.FC = () => {
               />
             </label>
             <label className="block">
+              <span className="text-[var(--fg-muted)]">MAC Address</span>
+              <input
+                value={macAddress}
+                onChange={(e) => setMacAddress(e.target.value)}
+                placeholder="AA:BB:CC:DD:EE:FF"
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-mono outline-none"
+              />
+            </label>
+            <label className="block col-span-2">
               <span className="text-[var(--fg-muted)]">Management WebGUI URL</span>
               <input
                 value={mgmtUrl}

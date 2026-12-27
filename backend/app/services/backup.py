@@ -106,6 +106,7 @@ def export_backup(db: Session) -> dict[str, Any]:
             "manufacturer": d.manufacturer,
             "model": d.model,
             "serial_number": d.serial_number,
+            "mac_address": d.mac_address,
             "site_id": d.site_id,
             "rack_id": d.rack_id,
             "rack_u_position": d.rack_u_position,
@@ -350,6 +351,7 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
             manufacturer=d.get("manufacturer"),
             model=d.get("model"),
             serial_number=d.get("serial_number"),
+            mac_address=d.get("mac_address"),
             site_id=d["site_id"],
             rack_id=d.get("rack_id"),
             rack_u_position=d.get("rack_u_position"),
@@ -544,7 +546,7 @@ def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tup
     if entity == "devices":
         writer.writerow([
             "Name", "Role", "Site", "Rack", "U Position", "U Height", "Primary IP",
-            "Manufacturer", "Model", "Serial Number", "Management URL", "Parent Device", "Notes",
+            "MAC Address", "Manufacturer", "Model", "Serial Number", "Management URL", "Parent Device", "Notes",
         ])
         rows = (
             db.query(Device)
@@ -566,6 +568,7 @@ def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tup
                 d.rack_u_position if d.rack_u_position is not None else "",
                 d.rack_u_height,
                 d.primary_ip.ip_address if d.primary_ip else "",
+                d.mac_address or "",
                 d.manufacturer or "",
                 d.model or "",
                 d.serial_number or "",

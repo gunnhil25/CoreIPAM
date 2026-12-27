@@ -268,6 +268,7 @@ class DeviceBase(BaseModel):
     manufacturer: str | None = None
     model: str | None = None
     serial_number: str | None = None
+    mac_address: str | None = Field(default=None, max_length=64)
     site_id: int
     rack_id: int | None = None
     rack_u_position: int | None = Field(default=None, ge=1)
@@ -290,6 +291,7 @@ class DeviceUpdate(BaseModel):
     manufacturer: str | None = None
     model: str | None = None
     serial_number: str | None = None
+    mac_address: str | None = Field(default=None, max_length=64)
     site_id: int | None = None
     rack_id: int | None = None
     rack_u_position: int | None = Field(default=None, ge=1)

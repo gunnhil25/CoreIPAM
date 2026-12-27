@@ -136,6 +136,7 @@ export interface Device {
   manufacturer?: string | null;
   model?: string | null;
   serial_number?: string | null;
+  mac_address?: string | null;
   site_id: number;
   rack_id?: number | null;
   rack_u_position?: number | null;

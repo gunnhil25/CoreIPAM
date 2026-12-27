@@ -141,6 +141,7 @@ class Device(Base):
     manufacturer: Mapped[str | None] = mapped_column(String(120), nullable=True)
     model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     serial_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    mac_address: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True)
     rack_id: Mapped[int | None] = mapped_column(ForeignKey("racks.id", ondelete="SET NULL"), nullable=True, index=True)
     rack_u_position: Mapped[int | None] = mapped_column(Integer, nullable=True)

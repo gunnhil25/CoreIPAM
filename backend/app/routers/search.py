@@ -55,6 +55,7 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
                 Device.model.ilike(term, escape="\\"),
                 Device.manufacturer.ilike(term, escape="\\"),
                 Device.serial_number.ilike(term, escape="\\"),
+                Device.mac_address.ilike(term, escape="\\"),
             )
         )
         .limit(10)
@@ -65,7 +66,7 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
                 entity_type="device",
                 id=dev.id,
                 title=dev.name,
-                subtitle=" · ".join(filter(None, [dev.role, dev.manufacturer, dev.model])),
+                subtitle=" · ".join(filter(None, [dev.role, dev.mac_address, dev.manufacturer, dev.model])),
                 href="/devices",
             )
         )

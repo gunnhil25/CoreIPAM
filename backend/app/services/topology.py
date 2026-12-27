@@ -70,6 +70,7 @@ def _device_node_data(dev: Device) -> dict[str, Any]:
         "manufacturer": dev.manufacturer,
         "model": dev.model,
         "serial_number": dev.serial_number,
+        "mac_address": dev.mac_address,
         "primary_ip": primary_ip,
         "ip_versions": ip_versions,
         "ipv4_addresses": ipv4_addresses,
