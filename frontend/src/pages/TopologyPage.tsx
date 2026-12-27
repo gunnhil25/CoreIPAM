@@ -386,6 +386,7 @@ const TopologyCanvasInner: React.FC = () => {
     nodes: Map<string, NodeGeometrySnapshot>;
     preset: 'CUSTOM' | LayoutDirection;
   } | null>(null);
+  const lastSnappedPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const pendingColorUndoRef = useRef<Map<number, string | null>>(new Map());
   const pendingColorAfterRef = useRef<Map<number, string | null>>(new Map());
   const colorUndoFlushTimerRef = useRef<number | null>(null);
@@ -427,7 +428,8 @@ const TopologyCanvasInner: React.FC = () => {
 
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (changes.some((c) => c.type === 'position' && c.dragging === false)) {
+      const hasDragEnd = changes.some((c) => c.type === 'position' && c.dragging === false);
+      if (hasDragEnd) {
         setSnapGuides([]);
       }
 
@@ -436,7 +438,40 @@ const TopologyCanvasInner: React.FC = () => {
           c.type === 'position' && Boolean(c.dragging) && Boolean(c.position)
       );
 
-      if (draggingPosChanges.length === 0 || (!snapToObjects && !snapToGrid)) {
+      if (draggingPosChanges.length === 0) {
+        if (hasDragEnd && lastSnappedPositionsRef.current.size > 0) {
+          const snappedMap = lastSnappedPositionsRef.current;
+          const adjustedEndChanges = changes.map((c) => {
+            if (c.type !== 'position' || c.dragging !== false) return c;
+            const snapped = snappedMap.get(c.id);
+            if (!snapped) return c;
+            const deltaX = c.position ? snapped.x - c.position.x : 0;
+            const deltaY = c.position ? snapped.y - c.position.y : 0;
+            return {
+              ...c,
+              position: { x: snapped.x, y: snapped.y },
+              ...(c.positionAbsolute
+                ? {
+                    positionAbsolute: {
+                      x: c.positionAbsolute.x + deltaX,
+                      y: c.positionAbsolute.y + deltaY,
+                    },
+                  }
+                : {}),
+            };
+          });
+          onNodesChange(adjustedEndChanges);
+          queueMicrotask(() => {
+            lastSnappedPositionsRef.current.clear();
+          });
+          return;
+        }
+        onNodesChange(changes);
+        return;
+      }
+
+      if (!snapToObjects && !snapToGrid) {
+        lastSnappedPositionsRef.current.clear();
         onNodesChange(changes);
         return;
       }
@@ -486,14 +521,17 @@ const TopologyCanvasInner: React.FC = () => {
       const appliedDx = snappedX || snapToGrid ? dx : 0;
       const appliedDy = snappedY || snapToGrid ? dy : 0;
 
+      lastSnappedPositionsRef.current.clear();
       const adjustedChanges = changes.map((c) => {
         if (c.type !== 'position' || !c.dragging || !c.position) return c;
+        const nextPos = {
+          x: c.position.x + appliedDx,
+          y: c.position.y + appliedDy,
+        };
+        lastSnappedPositionsRef.current.set(c.id, nextPos);
         return {
           ...c,
-          position: {
-            x: c.position.x + appliedDx,
-            y: c.position.y + appliedDy,
-          },
+          position: nextPos,
           ...(c.positionAbsolute
             ? {
                 positionAbsolute: {
@@ -868,6 +906,7 @@ const TopologyCanvasInner: React.FC = () => {
   );
 
   const handleDragStartCapture = useCallback(() => {
+    lastSnappedPositionsRef.current.clear();
     if (!canEdit) return;
     const map = new Map<string, NodeGeometrySnapshot>();
     captureNodeGeometry(nodesRef.current).forEach((s) => map.set(s.id, s));
@@ -912,23 +951,34 @@ const TopologyCanvasInner: React.FC = () => {
     [pushHistory]
   );
 
+  const resolveSnappedNodes = useCallback((nodeList: Node[]): Node[] => {
+    const snappedMap = lastSnappedPositionsRef.current;
+    if (snappedMap.size === 0) return nodeList;
+    return nodeList.map((n) => {
+      const snapped = snappedMap.get(n.id);
+      return snapped ? { ...n, position: { x: snapped.x, y: snapped.y } } : n;
+    });
+  }, []);
+
   const handleNodeDragStop = useCallback(
     async (_: any, node: Node, draggedNodes: Node[]) => {
       setSnapGuides([]);
-      const moved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const rawMoved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const moved = resolveSnappedNodes(rawMoved);
       recordDragHistory(moved);
       await persistMovedNodes(moved);
     },
-    [persistMovedNodes, recordDragHistory]
+    [persistMovedNodes, recordDragHistory, resolveSnappedNodes]
   );
 
   const handleSelectionDragStop = useCallback(
     async (_: any, draggedNodes: Node[]) => {
       setSnapGuides([]);
-      recordDragHistory(draggedNodes);
-      await persistMovedNodes(draggedNodes);
+      const moved = resolveSnappedNodes(draggedNodes);
+      recordDragHistory(moved);
+      await persistMovedNodes(moved);
     },
-    [persistMovedNodes, recordDragHistory]
+    [persistMovedNodes, recordDragHistory, resolveSnappedNodes]
   );
 
   const selectedAlignableNodes = useMemo(
