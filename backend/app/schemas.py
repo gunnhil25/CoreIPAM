@@ -508,6 +508,8 @@ class LayoutNodePosition(BaseModel):
     node_id: str
     x: float
     y: float
+    width: float | None = Field(default=None, ge=40.0, le=3000.0)
+    height: float | None = Field(default=None, ge=40.0, le=3000.0)
 
 
 class TopologyLayoutSave(BaseModel):

@@ -260,6 +260,8 @@ class TopologyLayout(Base):
     node_id: Mapped[str] = mapped_column(String(128), nullable=False)
     x: Mapped[float] = mapped_column(Float, nullable=False)
     y: Mapped[float] = mapped_column(Float, nullable=False)
+    width: Mapped[float | None] = mapped_column(Float, nullable=True)
+    height: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class TopologyAnnotation(Base):

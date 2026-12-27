@@ -242,6 +242,14 @@ def build_topology(
     saved_pos: dict[str, dict[str, float]] = {
         r.node_id: {"x": r.x, "y": r.y} for r in saved_rows
     }
+    saved_size: dict[str, dict[str, float]] = {
+        r.node_id: {
+            **({"width": r.width} if r.width is not None else {}),
+            **({"height": r.height} if r.height is not None else {}),
+        }
+        for r in saved_rows
+        if r.width is not None or r.height is not None
+    }
     annotations = (
         db.query(TopologyAnnotation)
         .filter(TopologyAnnotation.view_mode == valid_mode, TopologyAnnotation.scope_key == scope)
@@ -296,6 +304,7 @@ def build_topology(
                 "id": nid,
                 "type": "deviceNode",
                 "position": saved_pos.get(nid, {"x": 0, "y": 0}),
+                **saved_size.get(nid, {}),
                 "data": _device_node_data(dev),
             })
 
@@ -367,6 +376,7 @@ def build_topology(
                 "id": nid,
                 "type": "deviceNode",
                 "position": saved_pos.get(nid, {"x": 0, "y": 0}),
+                **saved_size.get(nid, {}),
                 "data": _device_node_data(dev),
             }
             if dev.parent_device_id and dev.parent_device_id in device_ids and dev.parent_device_id != dev.id:
@@ -429,6 +439,7 @@ def build_topology(
                 "id": nid,
                 "type": "deviceNode",
                 "position": saved_pos.get(nid, {"x": 0, "y": 0}),
+                **saved_size.get(nid, {}),
                 "data": _device_node_data(dev),
             }
             if dev.rack_id and dev.rack_id in racks_by_id:
@@ -473,6 +484,7 @@ def build_topology(
                 "id": nid,
                 "type": "deviceNode",
                 "position": saved_pos.get(nid, {"x": 0, "y": 0}),
+                **saved_size.get(nid, {}),
                 "data": _device_node_data(dev),
             }
             if dev.site_id in site_group_map:

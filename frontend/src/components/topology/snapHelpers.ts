@@ -49,6 +49,8 @@ export function getParentRootOffset(
 }
 
 export function getNodeDimensions(node: Node): { width: number; height: number } {
+  const explicitW = typeof node.width === 'number' && node.width > 0 ? node.width : null;
+  const explicitH = typeof node.height === 'number' && node.height > 0 ? node.height : null;
   const measuredW = typeof node.measured?.width === 'number' && node.measured.width > 0 ? node.measured.width : null;
   const measuredH = typeof node.measured?.height === 'number' && node.measured.height > 0 ? node.measured.height : null;
   const styleW = typeof node.style?.width === 'number' && node.style.width > 0 ? node.style.width : null;
@@ -58,8 +60,8 @@ export function getNodeDimensions(node: Node): { width: number; height: number }
   const defaultH = node.type === 'groupNode' || node.type === 'zoneNode' ? 140 : 78;
 
   return {
-    width: measuredW ?? styleW ?? defaultW,
-    height: measuredH ?? styleH ?? defaultH,
+    width: explicitW ?? measuredW ?? styleW ?? defaultW,
+    height: explicitH ?? measuredH ?? styleH ?? defaultH,
   };
 }
 

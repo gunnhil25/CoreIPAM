@@ -64,7 +64,10 @@ interface DeviceIpItem {
   vlan_color?: string | null;
 }
 
-export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
+export const DEVICE_MIN_WIDTH = 160;
+export const DEVICE_MIN_HEIGHT = 60;
+
+export const DeviceNode: React.FC<NodeProps> = ({ data, selected, width, height }) => {
   const [ipsExpanded, setIpsExpanded] = useState(false);
 
   const role = String(data.role || 'server');
@@ -98,6 +101,8 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
   const dimmed = Boolean(data._dimmed);
   const highlighted = Boolean(data._highlighted);
   const customColor = data.color ? String(data.color) : null;
+  const hasCustomSize =
+    (typeof width === 'number' && width > 0) || (typeof height === 'number' && height > 0);
   const extraIps = orderedIps.slice(1);
   const allIpsTooltip = orderedIps
     .map((ip) => `${ip.interface_name ? `${ip.interface_name}: ` : ''}${ip.ip_address}${ip.vlan_tag ? ` (VLAN ${ip.vlan_tag})` : ''}`)
@@ -105,7 +110,7 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
 
   return (
     <div
-      className={`min-w-[200px] max-w-[240px] rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
+      className={`${hasCustomSize ? 'w-full h-full overflow-hidden flex flex-col justify-center' : 'min-w-[200px] max-w-[240px]'} rounded-xl border ${isVirtual ? 'border-dashed border-cyan-500/45' : ''} bg-[var(--surface)] shadow-md px-3 py-2.5 transition-all ${
         selected || highlighted
           ? 'border-indigo-400 ring-2 ring-indigo-500/40 shadow-indigo-500/20'
           : 'hover:border-indigo-500/70'
@@ -120,6 +125,12 @@ export const DeviceNode: React.FC<NodeProps> = ({ data, selected }) => {
           : undefined
       }
     >
+      <NodeResizer
+        isVisible={Boolean(selected && data._canEdit !== false)}
+        minWidth={DEVICE_MIN_WIDTH}
+        minHeight={DEVICE_MIN_HEIGHT}
+        color={customColor || '#6366f1'}
+      />
       <Handle id="top" type="source" position={Position.Top} className="canvas-handle" />
       <Handle id="right" type="source" position={Position.Right} className="canvas-handle" />
       <Handle id="bottom" type="source" position={Position.Bottom} className="canvas-handle" />

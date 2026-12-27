@@ -50,6 +50,8 @@ def save_topology_layout(payload: TopologyLayoutSave, db: Session = Depends(get_
         if existing:
             existing.x = pos.x
             existing.y = pos.y
+            existing.width = pos.width
+            existing.height = pos.height
         else:
             row = TopologyLayout(
                 view_mode=payload.mode,
@@ -57,6 +59,8 @@ def save_topology_layout(payload: TopologyLayoutSave, db: Session = Depends(get_
                 node_id=pos.node_id,
                 x=pos.x,
                 y=pos.y,
+                width=pos.width,
+                height=pos.height,
             )
             db.add(row)
             existing_map[pos.node_id] = row

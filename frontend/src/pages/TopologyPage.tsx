@@ -9,6 +9,7 @@ import {
   MiniMap,
   Node,
   NodeChange,
+  NodeDimensionChange,
   NodePositionChange,
   ReactFlow,
   ReactFlowProvider,
@@ -61,7 +62,12 @@ import {
   TopologyView,
   VLAN,
 } from '../types';
-import { CANVAS_NODE_TYPES, CARD_COLOR_SWATCHES } from '../components/topology/CanvasNodes';
+import {
+  CANVAS_NODE_TYPES,
+  CARD_COLOR_SWATCHES,
+  DEVICE_MIN_HEIGHT,
+  DEVICE_MIN_WIDTH,
+} from '../components/topology/CanvasNodes';
 import {
   computeObjectSnap,
   getParentRootOffset,
@@ -136,21 +142,38 @@ type CanvasHistoryEntry =
       };
     };
 
+function getExplicitNodeSize(n: Node): { width?: number; height?: number } {
+  const width =
+    typeof n.width === 'number' && n.width > 0
+      ? n.width
+      : typeof n.style?.width === 'number' && n.style.width > 0
+      ? n.style.width
+      : undefined;
+  const height =
+    typeof n.height === 'number' && n.height > 0
+      ? n.height
+      : typeof n.style?.height === 'number' && n.style.height > 0
+      ? n.style.height
+      : undefined;
+  return { width, height };
+}
+
+function getResizeMinDimensions(node: Node): { minWidth: number; minHeight: number } {
+  if (node.type === 'zoneNode') return { minWidth: 140, minHeight: 80 };
+  if (node.type === 'noteNode') return { minWidth: 160, minHeight: 80 };
+  return { minWidth: DEVICE_MIN_WIDTH, minHeight: DEVICE_MIN_HEIGHT };
+}
+
 function captureNodeGeometry(nodeList: Node[]): NodeGeometrySnapshot[] {
   return nodeList.map((n) => {
     const isAnnotation = n.type === 'zoneNode' || n.type === 'noteNode';
-    const width =
-      typeof n.measured?.width === 'number'
-        ? n.measured.width
-        : typeof n.style?.width === 'number'
-        ? n.style.width
-        : undefined;
-    const height =
-      typeof n.measured?.height === 'number'
-        ? n.measured.height
-        : typeof n.style?.height === 'number'
-        ? n.style.height
-        : undefined;
+    const explicit = getExplicitNodeSize(n);
+    const width = isAnnotation
+      ? explicit.width ?? (typeof n.measured?.width === 'number' ? n.measured.width : undefined)
+      : explicit.width;
+    const height = isAnnotation
+      ? explicit.height ?? (typeof n.measured?.height === 'number' ? n.measured.height : undefined)
+      : explicit.height;
     return {
       id: n.id,
       position: { x: n.position.x, y: n.position.y },
@@ -364,7 +387,7 @@ const TopologyCanvasInner: React.FC = () => {
   ]);
   const [activeViewId, setActiveViewId] = useState('');
   const pendingViewRef = useRef<{
-    positions?: Record<string, { x: number; y: number }>;
+    positions?: Record<string, { x: number; y: number; width?: number; height?: number }>;
     dir?: LayoutDirection;
   } | null>(null);
 
@@ -387,6 +410,14 @@ const TopologyCanvasInner: React.FC = () => {
     preset: 'CUSTOM' | LayoutDirection;
   } | null>(null);
   const lastSnappedPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const resizeStartSnapshotRef = useRef<{
+    nodes: Map<string, NodeGeometrySnapshot>;
+    preset: 'CUSTOM' | LayoutDirection;
+  } | null>(null);
+  const lastSnappedResizeRef = useRef<
+    Map<string, { x: number; y: number; width: number; height: number }>
+  >(new Map());
+  const onResizeFinishRef = useRef<(resizedNodes: Node[]) => void>(() => {});
   const pendingColorUndoRef = useRef<Map<number, string | null>>(new Map());
   const pendingColorAfterRef = useRef<Map<number, string | null>>(new Map());
   const colorUndoFlushTimerRef = useRef<number | null>(null);
@@ -431,6 +462,153 @@ const TopologyCanvasInner: React.FC = () => {
       const hasDragEnd = changes.some((c) => c.type === 'position' && c.dragging === false);
       if (hasDragEnd) {
         setSnapGuides([]);
+      }
+
+      // Handle interactive node resizing (DeviceNode, ZoneNode, NoteNode) with optional snap-to-grid
+      const resizingDimChanges = changes.filter(
+        (c): c is NodeDimensionChange =>
+          c.type === 'dimensions' && c.resizing === true && Boolean(c.dimensions)
+      );
+      if (resizingDimChanges.length > 0) {
+        const currentNodes = nodesRef.current;
+        const nodeById = new Map(currentNodes.map((n) => [n.id, n]));
+
+        if (!resizeStartSnapshotRef.current) {
+          const map = new Map<string, NodeGeometrySnapshot>();
+          captureNodeGeometry(currentNodes).forEach((s) => map.set(s.id, s));
+          resizeStartSnapshotRef.current = { nodes: map, preset: layoutPreset };
+        }
+
+        const posById = new Map<string, NodePositionChange>();
+        changes.forEach((c) => {
+          if (c.type === 'position' && c.position) {
+            posById.set(c.id, c);
+          }
+        });
+
+        const snappedById = new Map<string, { x: number; y: number; width: number; height: number }>();
+
+        for (const dimChange of resizingDimChanges) {
+          const node = nodeById.get(dimChange.id);
+          if (!node || !dimChange.dimensions) continue;
+
+          const startSnap = resizeStartSnapshotRef.current?.nodes.get(dimChange.id);
+          const origX = startSnap ? startSnap.position.x : node.position.x;
+          const origY = startSnap ? startSnap.position.y : node.position.y;
+          const posChange = posById.get(dimChange.id);
+          const rawX = posChange?.position ? posChange.position.x : node.position.x;
+          const rawY = posChange?.position ? posChange.position.y : node.position.y;
+          const rawW = dimChange.dimensions.width;
+          const rawH = dimChange.dimensions.height;
+
+          let finalX = rawX;
+          let finalY = rawY;
+          let finalW = rawW;
+          let finalH = rawH;
+
+          if (snapToGrid) {
+            const parentOffset = getParentRootOffset(node.parentId, currentNodes);
+            const { minWidth, minHeight } = getResizeMinDimensions(node);
+            const leftMoved = Math.abs(rawX - origX) > 0.01;
+            const topMoved = Math.abs(rawY - origY) > 0.01;
+
+            if (leftMoved) {
+              const rawRightAbs = rawX + parentOffset.x + rawW;
+              let snappedLeftAbs = snapValueToGrid(rawX + parentOffset.x);
+              if (rawRightAbs - snappedLeftAbs < minWidth) {
+                snappedLeftAbs = rawRightAbs - minWidth;
+              }
+              finalX = snappedLeftAbs - parentOffset.x;
+              finalW = Math.max(minWidth, rawRightAbs - snappedLeftAbs);
+            } else {
+              const leftAbs = origX + parentOffset.x;
+              const snappedRightAbs = snapValueToGrid(leftAbs + rawW);
+              finalX = origX;
+              finalW = Math.max(minWidth, snappedRightAbs - leftAbs);
+            }
+
+            if (topMoved) {
+              const rawBottomAbs = rawY + parentOffset.y + rawH;
+              let snappedTopAbs = snapValueToGrid(rawY + parentOffset.y);
+              if (rawBottomAbs - snappedTopAbs < minHeight) {
+                snappedTopAbs = rawBottomAbs - minHeight;
+              }
+              finalY = snappedTopAbs - parentOffset.y;
+              finalH = Math.max(minHeight, rawBottomAbs - snappedTopAbs);
+            } else {
+              const topAbs = origY + parentOffset.y;
+              const snappedBottomAbs = snapValueToGrid(topAbs + rawH);
+              finalY = origY;
+              finalH = Math.max(minHeight, snappedBottomAbs - topAbs);
+            }
+          }
+
+          const geom = { x: finalX, y: finalY, width: finalW, height: finalH };
+          snappedById.set(dimChange.id, geom);
+          lastSnappedResizeRef.current.set(dimChange.id, geom);
+        }
+
+        const adjustedResizeChanges = changes.map((c) => {
+          if (c.type === 'dimensions' && c.resizing === true) {
+            const geom = snappedById.get(c.id);
+            if (!geom) return c;
+            return {
+              ...c,
+              dimensions: { width: geom.width, height: geom.height },
+            };
+          }
+          if (c.type === 'position' && c.position) {
+            const geom = snappedById.get(c.id);
+            if (!geom) return c;
+            return {
+              ...c,
+              position: { x: geom.x, y: geom.y },
+            };
+          }
+          return c;
+        });
+
+        onNodesChange(adjustedResizeChanges);
+        return;
+      }
+
+      const resizeEndChanges = changes.filter(
+        (c): c is NodeDimensionChange => c.type === 'dimensions' && c.resizing === false
+      );
+      if (resizeEndChanges.length > 0 && lastSnappedResizeRef.current.size > 0) {
+        const currentNodes = nodesRef.current;
+        const nodeById = new Map(currentNodes.map((n) => [n.id, n]));
+        const resizedNodes: Node[] = [];
+
+        const adjustedEndChanges: NodeChange[] = changes.map((c) => {
+          if (c.type !== 'dimensions' || c.resizing !== false) return c;
+          const geom = lastSnappedResizeRef.current.get(c.id);
+          if (!geom) return c;
+          const node = nodeById.get(c.id);
+          if (node) {
+            const isAnn = node.type === 'zoneNode' || node.type === 'noteNode';
+            resizedNodes.push({
+              ...node,
+              position: { x: geom.x, y: geom.y },
+              width: geom.width,
+              height: geom.height,
+              measured: { width: geom.width, height: geom.height },
+              ...(isAnn ? { style: { ...node.style, width: geom.width, height: geom.height } } : {}),
+            });
+          }
+          return {
+            ...c,
+            setAttributes: true,
+            dimensions: { width: geom.width, height: geom.height },
+          };
+        });
+
+        lastSnappedResizeRef.current.clear();
+        onNodesChange(adjustedEndChanges);
+        if (resizedNodes.length > 0) {
+          onResizeFinishRef.current(resizedNodes);
+        }
+        return;
       }
 
       const draggingPosChanges = changes.filter(
@@ -545,7 +723,7 @@ const TopologyCanvasInner: React.FC = () => {
 
       onNodesChange(adjustedChanges);
     },
-    [onNodesChange, snapToGrid, snapToObjects]
+    [onNodesChange, snapToGrid, snapToObjects, layoutPreset]
   );
 
   // Clear undo/redo history when switching scope (mode or server-side filters)
@@ -599,7 +777,7 @@ const TopologyCanvasInner: React.FC = () => {
   const loadTopology = useCallback(
     async (
       forceAutoLayout = false,
-      overridePositions?: Record<string, { x: number; y: number }>,
+      overridePositions?: Record<string, { x: number; y: number; width?: number; height?: number }>,
       overrideDir?: LayoutDirection
     ): Promise<Node[] | null> => {
       const seq = ++loadSeqRef.current;
@@ -657,8 +835,14 @@ const TopologyCanvasInner: React.FC = () => {
           positionedAll.forEach((n) => fallbackMap.set(n.id, n.position));
         }
         const applied = combined.map((n) => {
-          if (overridePositions[n.id]) {
-            return { ...n, position: overridePositions[n.id] };
+          const ov = overridePositions[n.id];
+          if (ov) {
+            return {
+              ...n,
+              position: { x: ov.x, y: ov.y },
+              ...(typeof ov.width === 'number' && ov.width > 0 ? { width: ov.width } : {}),
+              ...(typeof ov.height === 'number' && ov.height > 0 ? { height: ov.height } : {}),
+            };
           }
           const fb = fallbackMap.get(n.id);
           return fb ? { ...n, position: fb } : n;
@@ -725,7 +909,9 @@ const TopologyCanvasInner: React.FC = () => {
     if (!focusNodeId) {
       return {
         displayNodes: nodes.map((n) =>
-          n.type === 'deviceNode' ? { ...n, data: { ...n.data, _showIps: showIps } } : n
+          n.type === 'deviceNode'
+            ? { ...n, data: { ...n.data, _showIps: showIps, _canEdit: canEdit } }
+            : n
         ),
         displayEdges: styledEdges,
       };
@@ -749,6 +935,7 @@ const TopologyCanvasInner: React.FC = () => {
         data: {
           ...n.data,
           _showIps: showIps,
+          _canEdit: canEdit,
           _dimmed: !inFocus,
           _highlighted: n.id === focusNodeId,
         },
@@ -879,8 +1066,9 @@ const TopologyCanvasInner: React.FC = () => {
         (n) => (n.type === 'zoneNode' || n.type === 'noteNode') && n.data?.annotation_id
       );
       for (const ann of movedAnns) {
-        const width = typeof ann.measured?.width === 'number' ? ann.measured.width : undefined;
-        const height = typeof ann.measured?.height === 'number' ? ann.measured.height : undefined;
+        const explicit = getExplicitNodeSize(ann);
+        const width = explicit.width ?? (typeof ann.measured?.width === 'number' ? ann.measured.width : undefined);
+        const height = explicit.height ?? (typeof ann.measured?.height === 'number' ? ann.measured.height : undefined);
         await api.put(`/topology/annotations/${ann.data.annotation_id}`, {
           x: ann.position.x,
           y: ann.position.y,
@@ -889,13 +1077,20 @@ const TopologyCanvasInner: React.FC = () => {
         }).catch(() => {});
       }
 
-      // Auto-save all device/group node positions if any non-annotation node moved
+      // Auto-save all device/group node positions if any non-annotation node moved or resized
       const hasLayoutMove = movedNodes.some((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
       if (hasLayoutMove && scopeKey) {
         const deviceOrGroupNodes = nodesRef.current.filter((n) => n.type !== 'zoneNode' && n.type !== 'noteNode');
         const positions = deviceOrGroupNodes.map((n) => {
           const updated = movedMap.get(n.id) || n;
-          return { node_id: n.id, x: updated.position.x, y: updated.position.y };
+          const { width, height } = getExplicitNodeSize(updated);
+          return {
+            node_id: n.id,
+            x: updated.position.x,
+            y: updated.position.y,
+            ...(width !== undefined ? { width } : {}),
+            ...(height !== undefined ? { height } : {}),
+          };
         });
         await api.put('/topology/layout', { mode, scope_key: scopeKey, positions }).catch(() => {});
         setHasSavedLayout(true);
@@ -980,6 +1175,40 @@ const TopologyCanvasInner: React.FC = () => {
     },
     [persistMovedNodes, recordDragHistory, resolveSnappedNodes]
   );
+
+  onResizeFinishRef.current = (resizedNodes: Node[]) => {
+    const start = resizeStartSnapshotRef.current;
+    resizeStartSnapshotRef.current = null;
+    if (start && resizedNodes.length > 0) {
+      const afterSnaps = captureNodeGeometry(resizedNodes);
+      const beforeSnaps: NodeGeometrySnapshot[] = [];
+      const changedAfter: NodeGeometrySnapshot[] = [];
+      for (const after of afterSnaps) {
+        const before = start.nodes.get(after.id);
+        if (!before) continue;
+        const changed =
+          Math.abs(before.position.x - after.position.x) > 0.5 ||
+          Math.abs(before.position.y - after.position.y) > 0.5 ||
+          before.width !== after.width ||
+          before.height !== after.height;
+        if (changed) {
+          beforeSnaps.push(before);
+          changedAfter.push(after);
+        }
+      }
+      if (beforeSnaps.length > 0) {
+        pushHistory({
+          kind: 'positions',
+          label: 'Resize item',
+          before: beforeSnaps,
+          after: changedAfter,
+          beforePreset: start.preset,
+          afterPreset: 'CUSTOM',
+        });
+      }
+    }
+    persistMovedNodes(resizedNodes).catch(() => {});
+  };
 
   const selectedAlignableNodes = useMemo(
     () =>
@@ -1220,13 +1449,26 @@ const TopologyCanvasInner: React.FC = () => {
           const updatedNodes = nodesRef.current.map((n) => {
             const snap = snapMap.get(n.id);
             if (!snap) return n;
-            return {
+            if (snap.isAnnotation) {
+              return {
+                ...n,
+                position: { x: snap.position.x, y: snap.position.y },
+                ...(snap.width && snap.height
+                  ? {
+                      width: snap.width,
+                      height: snap.height,
+                      style: { ...n.style, width: snap.width, height: snap.height },
+                    }
+                  : {}),
+              };
+            }
+            const nextNode: Node = {
               ...n,
               position: { x: snap.position.x, y: snap.position.y },
-              ...(snap.isAnnotation && snap.width && snap.height
-                ? { style: { ...n.style, width: snap.width, height: snap.height } }
-                : {}),
+              width: snap.width,
+              height: snap.height,
             };
+            return nextNode;
           });
           setNodes(updatedNodes);
 
@@ -1261,11 +1503,16 @@ const TopologyCanvasInner: React.FC = () => {
                 .put('/topology/layout', {
                   mode,
                   scope_key: scopeKey,
-                  positions: deviceOrGroupNodes.map((n) => ({
-                    node_id: n.id,
-                    x: n.position.x,
-                    y: n.position.y,
-                  })),
+                  positions: deviceOrGroupNodes.map((n) => {
+                    const { width, height } = getExplicitNodeSize(n);
+                    return {
+                      node_id: n.id,
+                      x: n.position.x,
+                      y: n.position.y,
+                      ...(width !== undefined ? { width } : {}),
+                      ...(height !== undefined ? { height } : {}),
+                    };
+                  }),
                 })
                 .catch(() => {});
               setHasSavedLayout(true);
@@ -1392,7 +1639,16 @@ const TopologyCanvasInner: React.FC = () => {
       await api.put('/topology/layout', {
         mode,
         scope_key: scopeKey,
-        positions: deviceOrGroupNodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
+        positions: deviceOrGroupNodes.map((n) => {
+          const { width, height } = getExplicitNodeSize(n);
+          return {
+            node_id: n.id,
+            x: n.position.x,
+            y: n.position.y,
+            ...(width !== undefined ? { width } : {}),
+            ...(height !== undefined ? { height } : {}),
+          };
+        }),
       });
       setHasSavedLayout(true);
       setLayoutPreset('CUSTOM');
@@ -1496,9 +1752,15 @@ const TopologyCanvasInner: React.FC = () => {
   };
 
   const handleSaveNamedView = async (name: string, description: string) => {
-    const posMap: Record<string, { x: number; y: number }> = {};
+    const posMap: Record<string, { x: number; y: number; width?: number; height?: number }> = {};
     nodes.forEach((n) => {
-      posMap[n.id] = { x: n.position.x, y: n.position.y };
+      const { width, height } = getExplicitNodeSize(n);
+      posMap[n.id] = {
+        x: n.position.x,
+        y: n.position.y,
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+      };
     });
     await api.post('/topology/views', {
       name,

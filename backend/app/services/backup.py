@@ -193,6 +193,8 @@ def export_backup(db: Session) -> dict[str, Any]:
             "node_id": tl.node_id,
             "x": tl.x,
             "y": tl.y,
+            "width": tl.width,
+            "height": tl.height,
         }
         for tl in db.query(TopologyLayout).all()
     ]
@@ -456,6 +458,8 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
             node_id=tl["node_id"],
             x=tl["x"],
             y=tl["y"],
+            width=tl.get("width"),
+            height=tl.get("height"),
         ))
 
     for a in data.get("topology_annotations", []):

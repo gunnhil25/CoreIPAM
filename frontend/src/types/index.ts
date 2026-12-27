@@ -271,7 +271,7 @@ export interface TopologyView {
   view_mode: TopologyMode;
   layout_direction: LayoutDirection;
   filters: Record<string, any>;
-  positions: Record<string, { x: number; y: number }>;
+  positions: Record<string, { x: number; y: number; width?: number; height?: number }>;
   annotations: Array<Record<string, any>>;
   created_at: string;
   updated_at: string;
@@ -285,6 +285,8 @@ export interface TopologyResponse {
     id: string;
     type: string;
     position: { x: number; y: number };
+    width?: number;
+    height?: number;
     parentId?: string;
     data: Record<string, any>;
   }>;
