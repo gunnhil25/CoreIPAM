@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface SlideDrawerProps {
@@ -21,7 +22,7 @@ export const SlideDrawer: React.FC<SlideDrawerProps> = ({ open, onClose, title, 
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px] modal-backdrop-enter"
       onClick={onClose}
@@ -48,6 +49,7 @@ export const SlideDrawer: React.FC<SlideDrawerProps> = ({ open, onClose, title, 
         </div>
         <div className="p-5 overflow-y-auto flex-1">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -160,7 +160,7 @@ button:not(:disabled) {
 }
 
 .page-enter {
-  animation: pageFadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pageFadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .stagger-grid > * {
