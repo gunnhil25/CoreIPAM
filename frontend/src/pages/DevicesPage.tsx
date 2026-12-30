@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Copy,
   Cpu,
+  Database,
   ExternalLink,
   Layers,
   List,
   Pencil,
   Plus,
+  Receipt,
   RotateCcw,
   Server,
   SlidersHorizontal,
@@ -15,6 +18,7 @@ import {
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useHardwareSettings } from '../context/HardwareSettingsContext';
 import { Device, DeviceRole, DeviceRoleOption, IPAddress, Rack, Site } from '../types';
 import { Badge } from '../components/Badge';
 import { Modal } from '../components/Modal';
@@ -63,6 +67,7 @@ function shortUrlLabel(url: string): string {
 export const DevicesPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
+  const { formatCurrency, getOptionNames } = useHardwareSettings();
   const canEdit = user?.role === 'admin' || user?.role === 'editor';
 
   const [devices, setDevices] = useState<Device[]>([]);
@@ -96,6 +101,10 @@ export const DevicesPage: React.FC = () => {
   const [macAddress, setMacAddress] = useState('');
   const [mgmtUrl, setMgmtUrl] = useState('');
   const [notes, setNotes] = useState('');
+  const [devStatus, setDevStatus] = useState('Active');
+  const [hardwareType, setHardwareType] = useState('');
+  const [osName, setOsName] = useState('');
+  const [locationNote, setLocationNote] = useState('');
   const [customFields, setCustomFields] = useState<CustomFieldEntry[]>([]);
 
   const load = async () => {
@@ -158,6 +167,10 @@ export const DevicesPage: React.FC = () => {
     setMacAddress('');
     setMgmtUrl('');
     setNotes('');
+    setDevStatus('Active');
+    setHardwareType('');
+    setOsName('');
+    setLocationNote('');
     setCustomFields([]);
     setOpen(true);
   };
@@ -180,6 +193,10 @@ export const DevicesPage: React.FC = () => {
     setMacAddress(d.mac_address || '');
     setMgmtUrl(d.management_url || '');
     setNotes(d.notes || '');
+    setDevStatus(d.status || 'Active');
+    setHardwareType(d.hardware_type || '');
+    setOsName(d.os || '');
+    setLocationNote(d.location || '');
     setCustomFields(recordToEntries(d.custom_fields));
     setOpen(true);
   };
@@ -208,6 +225,10 @@ export const DevicesPage: React.FC = () => {
         mac_address: macAddress.trim() || null,
         management_url: mgmtUrl.trim() || null,
         notes: notes.trim() || null,
+        status: devStatus || 'Active',
+        hardware_type: hardwareType.trim() || null,
+        os: osName.trim() || null,
+        location: locationNote.trim() || null,
         custom_fields: entriesToRecord(customFields),
       };
       if (editing) {
@@ -406,7 +427,35 @@ export const DevicesPage: React.FC = () => {
                 )}
                 {variant !== 'virtual' && (
                   <td className="px-4 py-2.5 text-[var(--fg-muted)]">
-                    {[d.manufacturer, d.model].filter(Boolean).join(' ') || '—'}
+                    <div>{[d.manufacturer, d.model].filter(Boolean).join(' ') || '—'}</div>
+                    {((d.component_count ?? 0) > 0 || (d.drive_count ?? 0) > 0 || (d.total_linked_cost ?? 0) > 0) && (
+                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                        {(d.component_count ?? 0) > 0 && (
+                          <Link
+                            to={`/hardware?device=${d.id}`}
+                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-[var(--accent-fg)] hover:bg-indigo-500/20"
+                          >
+                            <Cpu className="w-2.5 h-2.5" /> {d.component_count}
+                          </Link>
+                        )}
+                        {(d.drive_count ?? 0) > 0 && (
+                          <Link
+                            to="/storage"
+                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+                          >
+                            <Database className="w-2.5 h-2.5" /> {d.drive_count}
+                          </Link>
+                        )}
+                        {(d.total_linked_cost ?? 0) > 0 && (
+                          <Link
+                            to="/purchases"
+                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 tabular-nums"
+                          >
+                            <Receipt className="w-2.5 h-2.5" /> {formatCurrency(d.total_linked_cost)}
+                          </Link>
+                        )}
+                      </div>
+                    )}
                   </td>
                 )}
                 {variant !== 'physical' && (
@@ -415,6 +464,15 @@ export const DevicesPage: React.FC = () => {
                 {variant === 'virtual' && <td className="px-4 py-2.5 text-[var(--fg-muted)]">{d.site_name}</td>}
                 {canEdit && (
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    {!virtual && (
+                      <Link
+                        to={`/hardware?device=${d.id}`}
+                        className="inline-flex p-1.5 rounded-lg hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--accent-fg)]"
+                        title="Open hardware specs"
+                      >
+                        <Cpu className="w-3.5 h-3.5" />
+                      </Link>
+                    )}
                     <button
                       onClick={() => openEdit(d)}
                       className="inline-flex p-1.5 rounded-lg hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
@@ -773,8 +831,45 @@ export const DevicesPage: React.FC = () => {
                 className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
               />
             </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Status</span>
+              <CreatableSelect value={devStatus} onChange={setDevStatus} options={getOptionNames('device_status')} />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Hardware Type</span>
+              <input
+                list="hw-type-options"
+                value={hardwareType}
+                onChange={(e) => setHardwareType(e.target.value)}
+                placeholder="e.g. Server, Mini PC, AP"
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+              />
+              <datalist id="hw-type-options">
+                {getOptionNames('hardware_type').map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">OS / Firmware</span>
+              <input
+                value={osName}
+                onChange={(e) => setOsName(e.target.value)}
+                placeholder="e.g. Proxmox VE 8.3"
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Location Note</span>
+              <input
+                value={locationNote}
+                onChange={(e) => setLocationNote(e.target.value)}
+                placeholder="e.g. Closet Shelf"
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
+              />
+            </label>
           </div>
-          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} />
+          <CustomFieldsEditor entries={customFields} onChange={setCustomFields} entityType="device" />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
