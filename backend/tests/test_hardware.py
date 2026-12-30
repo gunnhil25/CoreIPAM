@@ -111,3 +111,59 @@ CrystalDiskInfo 9.2.3
     assert selected.health_status == "WARNING"
     assert selected.reallocated_sectors == 2
     assert selected.capacity_gb == 4000.7
+
+
+def test_hardware_components_and_settings_api(client):
+    site = client.post("/api/v1/sites", json={"name": "HW Lab"}).json()
+    dev = client.post("/api/v1/devices", json={
+        "name": "pn01",
+        "role": "server",
+        "site_id": site["id"],
+        "os": "Proxmox VE 8.3",
+        "hardware_type": "Mini PC",
+    }).json()
+    assert dev["os"] == "Proxmox VE 8.3"
+    assert dev["hardware_type"] == "Mini PC"
+    assert dev["hardware_tracked"] is False
+
+    # Adding a component automatically marks device as hardware_tracked
+    comp = client.post(f"/api/v1/devices/{dev['id']}/components", json={
+        "category": "CPU",
+        "model_spec": "Intel Core i5-8500",
+        "summary": "6C / 6T",
+        "quantity": 1,
+    })
+    assert comp.status_code == 201
+    comp_id = comp.json()["id"]
+
+    hw_list = client.get("/api/v1/hardware?include_all_physical=false").json()
+    assert len(hw_list) == 1
+    assert hw_list[0]["id"] == dev["id"]
+    assert hw_list[0]["hardware_tracked"] is True
+    assert hw_list[0]["components"][0]["model_spec"] == "Intel Core i5-8500"
+
+    upd = client.put(f"/api/v1/components/{comp_id}", json={"summary": "6 cores"})
+    assert upd.status_code == 200
+    assert upd.json()["summary"] == "6 cores"
+
+    assert client.post(f"/api/v1/devices/{dev['id']}/components/reorder", json={"ordered_ids": [comp_id]}).status_code == 200
+    assert client.post("/api/v1/hardware/reorder", json={"ordered_ids": [dev["id"]]}).status_code == 200
+    assert client.delete(f"/api/v1/components/{comp_id}").status_code == 204
+
+    # Settings & custom field templates
+    s = client.get("/api/v1/settings").json()
+    assert s["currency_code"] == "AUD"
+    s2 = client.put("/api/v1/settings", json={"currency_code": "USD", "compact_tables": True}).json()
+    assert s2["currency_code"] == "USD"
+    assert s2["compact_tables"] == "true"
+
+    fd = client.post("/api/v1/field-defs", json={
+        "entity_type": "device",
+        "field_name": "Idle Power",
+        "field_type": "number",
+        "unit": "W",
+    })
+    assert fd.status_code == 201
+    fd_id = fd.json()["id"]
+    assert any(d["id"] == fd_id for d in client.get("/api/v1/field-defs?entity_type=device").json())
+    assert client.delete(f"/api/v1/field-defs/{fd_id}").status_code == 204
