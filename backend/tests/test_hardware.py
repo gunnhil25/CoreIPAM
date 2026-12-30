@@ -271,3 +271,42 @@ def test_storage_drives_and_smart_import_api(client):
 
     assert client.delete(f"/api/v1/drives/smart/{snap_id}").status_code == 204
     assert client.delete(f"/api/v1/drives/{drive_id}").status_code == 204
+
+
+def test_backup_csv_dashboard_and_search_include_hardware(client):
+    assert client.post("/api/v1/seed/homelab").status_code == 200
+
+    dash = client.get("/api/v1/dashboard").json()
+    hw = dash["hardware_summary"]
+    assert hw["tracked_devices"] == 3
+    assert hw["total_drives"] == 2
+    assert hw["health_counts"]["PASSED"] == 1
+    assert hw["total_spent"] == 929.0
+    assert hw["wishlist_count"] == 1
+
+    # Search finds component, drive, purchase, and wishlist
+    assert any(r["entity_type"] == "drive" for r in client.get("/api/v1/search?q=IronWolf").json()["results"])
+    assert any(r["entity_type"] == "component" for r in client.get("/api/v1/search?q=E-2236").json()["results"])
+    assert any(r["entity_type"] == "purchase" for r in client.get("/api/v1/search?q=Supermicro").json()["results"])
+    assert any(r["entity_type"] == "wishlist" for r in client.get("/api/v1/search?q=Pro%20Max").json()["results"])
+
+    # CSV exports for drives & transactions
+    for entity in ("drives", "transactions"):
+        resp = client.get(f"/api/v1/backup/export/csv?entity={entity}")
+        assert resp.status_code == 200
+        assert "text/csv" in resp.headers.get("content-type", "")
+        assert len(resp.text.splitlines()) >= 3
+
+    # Full JSON backup round-trip preserves hardware tables
+    exported = client.get("/api/v1/backup/export").json()
+    assert len(exported["data"]["device_components"]) == 3
+    assert len(exported["data"]["storage_drives"]) == 2
+    assert len(exported["data"]["smart_snapshots"]) == 1
+    assert len(exported["data"]["transactions"]) == 2
+    assert len(exported["data"]["transaction_subitems"]) == 1
+    assert len(exported["data"]["wishlist_items"]) == 1
+
+    restored = client.post("/api/v1/backup/import", json=exported)
+    assert restored.status_code == 200
+    assert restored.json()["restored"]["storage_drives"] == 2
+    assert restored.json()["restored"]["device_components"] == 3

@@ -5,7 +5,20 @@ from sqlalchemy import String, cast, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Device, IPAddress, Rack, Site, Subnet, VLAN, VPN, WirelessSSID
+from app.models import (
+    Device,
+    DeviceComponent,
+    IPAddress,
+    Rack,
+    Site,
+    StorageDrive,
+    Subnet,
+    Transaction,
+    VLAN,
+    VPN,
+    WirelessSSID,
+    WishlistItem,
+)
 from app.schemas import SearchResponse, SearchResultItem
 from app.services.auth import get_current_user
 
@@ -166,4 +179,93 @@ def global_search(q: str = Query(..., min_length=1), db: Session = Depends(get_d
             )
         )
 
-    return SearchResponse(query=q, results=results[:30])
+    for comp in (
+        db.query(DeviceComponent)
+        .filter(
+            or_(
+                DeviceComponent.category.ilike(term, escape="\\"),
+                DeviceComponent.model_spec.ilike(term, escape="\\"),
+                DeviceComponent.summary.ilike(term, escape="\\"),
+            )
+        )
+        .limit(6)
+        .all()
+    ):
+        results.append(
+            SearchResultItem(
+                entity_type="component",
+                id=comp.id,
+                title=f"{comp.category}: {comp.model_spec or comp.summary}",
+                subtitle=comp.summary if comp.model_spec else "",
+                href=f"/hardware?device={comp.device_id}",
+            )
+        )
+
+    for dr in (
+        db.query(StorageDrive)
+        .filter(
+            or_(
+                StorageDrive.name.ilike(term, escape="\\"),
+                StorageDrive.model.ilike(term, escape="\\"),
+                StorageDrive.serial_number.ilike(term, escape="\\"),
+            )
+        )
+        .limit(6)
+        .all()
+    ):
+        results.append(
+            SearchResultItem(
+                entity_type="drive",
+                id=dr.id,
+                title=dr.name,
+                subtitle=" · ".join(filter(None, [dr.drive_type, dr.capacity_label, dr.model])),
+                href="/storage",
+            )
+        )
+
+    for tx in (
+        db.query(Transaction)
+        .filter(
+            or_(
+                Transaction.item_name.ilike(term, escape="\\"),
+                Transaction.vendor.ilike(term, escape="\\"),
+                Transaction.description.ilike(term, escape="\\"),
+            )
+        )
+        .limit(6)
+        .all()
+    ):
+        results.append(
+            SearchResultItem(
+                entity_type="purchase",
+                id=tx.id,
+                title=tx.item_name,
+                subtitle=" · ".join(filter(None, [tx.category, tx.vendor, tx.status])),
+                href="/purchases",
+            )
+        )
+
+    for w in (
+        db.query(WishlistItem)
+        .filter(
+            or_(
+                WishlistItem.name.ilike(term, escape="\\"),
+                WishlistItem.brand.ilike(term, escape="\\"),
+                WishlistItem.model.ilike(term, escape="\\"),
+                WishlistItem.role.ilike(term, escape="\\"),
+            )
+        )
+        .limit(5)
+        .all()
+    ):
+        results.append(
+            SearchResultItem(
+                entity_type="wishlist",
+                id=w.id,
+                title=w.name,
+                subtitle=" · ".join(filter(None, [w.role, w.brand, w.model, w.priority])),
+                href="/wishlist",
+            )
+        )
+
+    return SearchResponse(query=q, results=results[:40])

@@ -38,7 +38,7 @@ def api_export_backup(db: Session = Depends(get_db)) -> Response:
 
 @router.get("/backup/export/csv", dependencies=[Depends(get_current_user)])
 def api_export_csv(
-    entity: Literal["ips", "devices", "subnets"] = Query(default="ips"),
+    entity: Literal["ips", "devices", "subnets", "drives", "transactions"] = Query(default="ips"),
     db: Session = Depends(get_db),
 ) -> Response:
     csv_text, filename = export_csv(db, entity)

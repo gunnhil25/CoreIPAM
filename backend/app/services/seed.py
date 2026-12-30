@@ -4,7 +4,23 @@ import ipaddress
 
 from sqlalchemy.orm import Session
 
-from app.models import Device, IPAddress, Link, Rack, Site, Subnet, VLAN, VPN, WirelessSSID
+from app.models import (
+    Device,
+    DeviceComponent,
+    IPAddress,
+    Link,
+    Rack,
+    Site,
+    SmartSnapshot,
+    StorageDrive,
+    Subnet,
+    Transaction,
+    TransactionSubitem,
+    VLAN,
+    VPN,
+    WirelessSSID,
+    WishlistItem,
+)
 from app.services.audit import log_change
 from app.services.ipam import make_ip_sort_key
 
@@ -74,15 +90,18 @@ def seed_homelab_data(db: Session) -> dict[str, int]:
         name="pve-01", role="server", manufacturer="Supermicro", model="SYS-5019S",
         site_id=home.id, rack_id=rack_main.id, rack_u_position=7, rack_u_height=2,
         management_url="https://10.10.30.10:8006", notes="Primary Proxmox VE hypervisor",
+        status="Active", hardware_type="Server", os="Proxmox VE 8.3", hardware_tracked=True, hardware_sort_order=0,
     )
     nas = Device(
         name="truenas-01", role="nas", manufacturer="Fractal", model="Node 804",
         site_id=home.id, rack_id=rack_main.id, rack_u_position=1, rack_u_height=4,
         management_url="https://10.10.30.20", notes="6x12TB RAIDZ2 storage array",
+        status="Active", hardware_type="NAS", os="TrueNAS SCALE 24.10", hardware_tracked=True, hardware_sort_order=1,
     )
     workstation = Device(
         name="dev-ws", role="workstation", manufacturer="Custom", model="Ryzen 9",
         site_id=home.id, notes="Primary desktop workstation",
+        status="Active", hardware_type="Workstation", os="Windows 11 Pro", hardware_tracked=True, hardware_sort_order=2,
     )
     ha = Device(
         name="home-assistant", role="iot", manufacturer="Nabu Casa", model="VM",
@@ -187,6 +206,103 @@ def seed_homelab_data(db: Session) -> dict[str, int]:
         notes="Mesh access for travel",
     )
     db.add_all([vpn_wg, vpn_ts])
+
+    # Sample hardware components, storage drives, SMART snapshot, ledger & wishlist
+    pve_cpu = DeviceComponent(device_id=pve.id, category="CPU", model_spec="Intel Xeon E-2236", summary="6C / 12T", sort_order=0)
+    pve_ram = DeviceComponent(device_id=pve.id, category="RAM", model_spec="64GB DDR4 ECC UDIMM", summary="64GB ECC", quantity=2, sort_order=1)
+    nas_ram = DeviceComponent(device_id=nas.id, category="RAM", model_spec="32GB DDR4 ECC", summary="32GB ECC", sort_order=0)
+    db.add_all([pve_cpu, pve_ram, nas_ram])
+    db.flush()
+
+    tx_pve = Transaction(
+        item_name="Supermicro SYS-5019S Barebone",
+        category="Server / PC",
+        quantity=1,
+        cost=680.0,
+        purchase_date="2025-06-15",
+        vendor="eBay",
+        status="Owned",
+        description="1U hypervisor host",
+        linked_device_id=pve.id,
+        sort_order=0,
+    )
+    tx_ap = Transaction(
+        item_name="Ubiquiti U6 Pro",
+        category="Networking",
+        quantity=1,
+        cost=249.0,
+        purchase_date="2025-08-02",
+        vendor="Ubiquiti Store",
+        status="Owned",
+        description="Office ceiling AP",
+        linked_device_id=ap.id,
+        sort_order=1,
+    )
+    db.add_all([tx_pve, tx_ap])
+    db.flush()
+
+    db.add(TransactionSubitem(
+        transaction_id=tx_pve.id,
+        name="64GB DDR4 ECC Kit",
+        category="RAM",
+        quantity=2,
+        status="Owned",
+        linked_device_id=pve.id,
+        linked_component_id=pve_ram.id,
+        sort_order=0,
+    ))
+
+    drv_nvme = StorageDrive(
+        name="PVE Boot NVMe",
+        model="Samsung SSD 980 PRO 1TB",
+        drive_type="NVMe SSD",
+        interface="NVMe PCIe",
+        capacity_gb=1000.0,
+        capacity_label="1 TB",
+        serial_number="S5GXNX0R000111",
+        device_id=pve.id,
+        status="In Use",
+        description="Proxmox OS & VM pool",
+    )
+    drv_hdd = StorageDrive(
+        name="NAS Parity Array #1",
+        model="Seagate IronWolf 12TB",
+        drive_type='3.5" HDD',
+        interface="SATA III",
+        capacity_gb=12000.0,
+        capacity_label="12 TB",
+        serial_number="ZA200001",
+        device_id=nas.id,
+        status="In Use",
+        description="RAIDZ2 pool member",
+    )
+    db.add_all([drv_nvme, drv_hdd])
+    db.flush()
+
+    db.add(SmartSnapshot(
+        drive_id=drv_nvme.id,
+        health_status="PASSED",
+        temperature_c=36.0,
+        power_on_hours=3400,
+        power_cycle_count=28,
+        wear_level_pct=4.0,
+        data_units_written_tb=14.2,
+        raw_format="smartctl-json",
+        raw_payload="{}",
+        parsed_attributes=[{"id": "temperature", "name": "Temperature (°C)", "value": "36"}],
+    ))
+
+    db.add(WishlistItem(
+        name="UniFi Pro Max 16 PoE",
+        role="Core Switch",
+        brand="Ubiquiti",
+        model="USW-Pro-Max-16-PoE",
+        estimated_cost=649.0,
+        priority="High",
+        status="Ready to Buy",
+        url="https://store.ui.com",
+        description="Upgrade core switching to 2.5GbE PoE++",
+    ))
 
     log_change(db, "seed", "system", None, "Loaded sample homelab dataset")
     db.commit()

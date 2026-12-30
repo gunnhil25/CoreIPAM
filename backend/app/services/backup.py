@@ -15,20 +15,28 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
 from app.models import (
+    AppSetting,
+    CustomFieldDef,
     Device,
+    DeviceComponent,
     DeviceRoleOption,
     IPAddress,
     Link,
     OptionItem,
     Rack,
     Site,
+    SmartSnapshot,
+    StorageDrive,
     Subnet,
     TopologyAnnotation,
     TopologyLayout,
     TopologyView,
+    Transaction,
+    TransactionSubitem,
     VLAN,
     VPN,
     WirelessSSID,
+    WishlistItem,
     link_tagged_vlans,
     wireless_ssid_aps,
 )
@@ -117,6 +125,12 @@ def export_backup(db: Session) -> dict[str, Any]:
             "color": d.color,
             "notes": d.notes,
             "custom_fields": d.custom_fields or {},
+            "status": d.status or "Active",
+            "hardware_type": d.hardware_type,
+            "os": d.os,
+            "location": d.location,
+            "hardware_tracked": bool(d.hardware_tracked),
+            "hardware_sort_order": d.hardware_sort_order or 0,
         }
         for d in db.query(Device).order_by(Device.id).all()
     ]
@@ -233,9 +247,132 @@ def export_backup(db: Session) -> dict[str, Any]:
         for dr in db.query(DeviceRoleOption).order_by(DeviceRoleOption.id).all()
     ]
     option_items = [
-        {"id": oi.id, "category": oi.category, "name": oi.name, "color": oi.color, "line_style": oi.line_style}
+        {
+            "id": oi.id,
+            "category": oi.category,
+            "name": oi.name,
+            "color": oi.color,
+            "line_style": oi.line_style,
+            "sort_order": oi.sort_order or 0,
+        }
         for oi in db.query(OptionItem).order_by(OptionItem.id).all()
     ]
+    device_components = [
+        {
+            "id": c.id,
+            "device_id": c.device_id,
+            "category": c.category,
+            "model_spec": c.model_spec,
+            "summary": c.summary,
+            "quantity": c.quantity,
+            "custom_fields": c.custom_fields or {},
+            "sort_order": c.sort_order,
+        }
+        for c in db.query(DeviceComponent).order_by(DeviceComponent.id).all()
+    ]
+    transactions = [
+        {
+            "id": t.id,
+            "item_name": t.item_name,
+            "category": t.category,
+            "quantity": t.quantity,
+            "cost": t.cost,
+            "sold_price": t.sold_price,
+            "purchase_date": t.purchase_date,
+            "sold_date": t.sold_date,
+            "vendor": t.vendor,
+            "status": t.status,
+            "description": t.description,
+            "linked_device_id": t.linked_device_id,
+            "linked_component_id": t.linked_component_id,
+            "custom_fields": t.custom_fields or {},
+            "sort_order": t.sort_order,
+        }
+        for t in db.query(Transaction).order_by(Transaction.id).all()
+    ]
+    transaction_subitems = [
+        {
+            "id": s.id,
+            "transaction_id": s.transaction_id,
+            "name": s.name,
+            "category": s.category,
+            "quantity": s.quantity,
+            "sold_price": s.sold_price,
+            "sold_date": s.sold_date,
+            "buyer_notes": s.buyer_notes,
+            "status": s.status,
+            "linked_device_id": s.linked_device_id,
+            "linked_component_id": s.linked_component_id,
+            "sort_order": s.sort_order,
+        }
+        for s in db.query(TransactionSubitem).order_by(TransactionSubitem.id).all()
+    ]
+    storage_drives = [
+        {
+            "id": dr.id,
+            "name": dr.name,
+            "model": dr.model,
+            "drive_type": dr.drive_type,
+            "interface": dr.interface,
+            "capacity_gb": dr.capacity_gb,
+            "capacity_label": dr.capacity_label,
+            "serial_number": dr.serial_number,
+            "device_id": dr.device_id,
+            "linked_transaction_id": dr.linked_transaction_id,
+            "linked_subitem_id": dr.linked_subitem_id,
+            "status": dr.status,
+            "description": dr.description,
+            "custom_fields": dr.custom_fields or {},
+        }
+        for dr in db.query(StorageDrive).order_by(StorageDrive.id).all()
+    ]
+    smart_snapshots = [
+        {
+            "id": sn.id,
+            "drive_id": sn.drive_id,
+            "recorded_at": sn.recorded_at.isoformat() if sn.recorded_at else None,
+            "health_status": sn.health_status,
+            "temperature_c": sn.temperature_c,
+            "power_on_hours": sn.power_on_hours,
+            "power_cycle_count": sn.power_cycle_count,
+            "wear_level_pct": sn.wear_level_pct,
+            "reallocated_sectors": sn.reallocated_sectors,
+            "pending_sectors": sn.pending_sectors,
+            "data_units_written_tb": sn.data_units_written_tb,
+            "raw_format": sn.raw_format,
+            "raw_payload": sn.raw_payload,
+            "parsed_attributes": sn.parsed_attributes or [],
+        }
+        for sn in db.query(SmartSnapshot).order_by(SmartSnapshot.id).all()
+    ]
+    wishlist_items = [
+        {
+            "id": w.id,
+            "name": w.name,
+            "role": w.role,
+            "brand": w.brand,
+            "model": w.model,
+            "estimated_cost": w.estimated_cost,
+            "priority": w.priority,
+            "status": w.status,
+            "url": w.url,
+            "description": w.description,
+            "custom_fields": w.custom_fields or {},
+        }
+        for w in db.query(WishlistItem).order_by(WishlistItem.id).all()
+    ]
+    custom_field_defs = [
+        {
+            "id": fd.id,
+            "entity_type": fd.entity_type,
+            "field_name": fd.field_name,
+            "field_type": fd.field_type,
+            "unit": fd.unit,
+            "sort_order": fd.sort_order,
+        }
+        for fd in db.query(CustomFieldDef).order_by(CustomFieldDef.id).all()
+    ]
+    app_settings = [{"key": a.key, "value": a.value} for a in db.query(AppSetting).all()]
 
     return {
         "schema_version": "coreipam-v1",
@@ -255,6 +392,14 @@ def export_backup(db: Session) -> dict[str, Any]:
             "topology_layouts": layouts,
             "topology_annotations": annotations,
             "topology_views": views,
+            "device_components": device_components,
+            "transactions": transactions,
+            "transaction_subitems": transaction_subitems,
+            "storage_drives": storage_drives,
+            "smart_snapshots": smart_snapshots,
+            "wishlist_items": wishlist_items,
+            "custom_field_defs": custom_field_defs,
+            "app_settings": app_settings,
         },
     }
 
@@ -272,6 +417,12 @@ def import_backup(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[st
 
 def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
     # Wipe in reverse FK order
+    db.query(SmartSnapshot).delete()
+    db.query(StorageDrive).delete()
+    db.query(TransactionSubitem).delete()
+    db.query(Transaction).delete()
+    db.query(DeviceComponent).delete()
+    db.query(WishlistItem).delete()
     db.execute(link_tagged_vlans.delete())
     db.execute(wireless_ssid_aps.delete())
     db.query(TopologyView).delete()
@@ -362,6 +513,12 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
             color=d.get("color"),
             notes=d.get("notes"),
             custom_fields=d.get("custom_fields", {}),
+            status=d.get("status", "Active"),
+            hardware_type=d.get("hardware_type"),
+            os=d.get("os"),
+            location=d.get("location"),
+            hardware_tracked=bool(d.get("hardware_tracked", False)),
+            hardware_sort_order=int(d.get("hardware_sort_order", 0)),
         ))
     db.flush()
 
@@ -507,7 +664,147 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
                 name=oi["name"],
                 color=oi.get("color"),
                 line_style=oi.get("line_style"),
+                sort_order=oi.get("sort_order", 0),
             ))
+
+    restored_comp_ids: set[int] = set()
+    for c in data.get("device_components", []):
+        if c.get("device_id") not in restored_device_ids:
+            continue
+        restored_comp_ids.add(c["id"])
+        db.add(DeviceComponent(
+            id=c["id"],
+            device_id=c["device_id"],
+            category=c["category"],
+            model_spec=c.get("model_spec", ""),
+            summary=c.get("summary", ""),
+            quantity=c.get("quantity", 1),
+            custom_fields=c.get("custom_fields", {}),
+            sort_order=c.get("sort_order", 0),
+        ))
+    db.flush()
+
+    restored_tx_ids: set[int] = set()
+    for t in data.get("transactions", []):
+        restored_tx_ids.add(t["id"])
+        db.add(Transaction(
+            id=t["id"],
+            item_name=t["item_name"],
+            category=t.get("category", "Server / PC"),
+            quantity=t.get("quantity", 1),
+            cost=float(t.get("cost", 0.0)),
+            sold_price=t.get("sold_price"),
+            purchase_date=t.get("purchase_date", ""),
+            sold_date=t.get("sold_date", ""),
+            vendor=t.get("vendor", ""),
+            status=t.get("status", "Owned"),
+            description=t.get("description", ""),
+            linked_device_id=t.get("linked_device_id") if t.get("linked_device_id") in restored_device_ids else None,
+            linked_component_id=t.get("linked_component_id") if t.get("linked_component_id") in restored_comp_ids else None,
+            custom_fields=t.get("custom_fields", {}),
+            sort_order=t.get("sort_order", 0),
+        ))
+    db.flush()
+
+    restored_sub_ids: set[int] = set()
+    for s in data.get("transaction_subitems", []):
+        if s.get("transaction_id") not in restored_tx_ids:
+            continue
+        restored_sub_ids.add(s["id"])
+        db.add(TransactionSubitem(
+            id=s["id"],
+            transaction_id=s["transaction_id"],
+            name=s["name"],
+            category=s.get("category", "CPU"),
+            quantity=s.get("quantity", 1),
+            sold_price=s.get("sold_price"),
+            sold_date=s.get("sold_date", ""),
+            buyer_notes=s.get("buyer_notes", ""),
+            status=s.get("status", "Owned"),
+            linked_device_id=s.get("linked_device_id") if s.get("linked_device_id") in restored_device_ids else None,
+            linked_component_id=s.get("linked_component_id") if s.get("linked_component_id") in restored_comp_ids else None,
+            sort_order=s.get("sort_order", 0),
+        ))
+    db.flush()
+
+    restored_drive_ids: set[int] = set()
+    for dr in data.get("storage_drives", []):
+        restored_drive_ids.add(dr["id"])
+        db.add(StorageDrive(
+            id=dr["id"],
+            name=dr["name"],
+            model=dr.get("model", ""),
+            drive_type=dr.get("drive_type", "NVMe SSD"),
+            interface=dr.get("interface", "NVMe PCIe"),
+            capacity_gb=float(dr.get("capacity_gb", 0.0)),
+            capacity_label=dr.get("capacity_label", ""),
+            serial_number=dr.get("serial_number", ""),
+            device_id=dr.get("device_id") if dr.get("device_id") in restored_device_ids else None,
+            linked_transaction_id=dr.get("linked_transaction_id") if dr.get("linked_transaction_id") in restored_tx_ids else None,
+            linked_subitem_id=dr.get("linked_subitem_id") if dr.get("linked_subitem_id") in restored_sub_ids else None,
+            status=dr.get("status", "In Use"),
+            description=dr.get("description", ""),
+            custom_fields=dr.get("custom_fields", {}),
+        ))
+    db.flush()
+
+    for sn in data.get("smart_snapshots", []):
+        if sn.get("drive_id") not in restored_drive_ids:
+            continue
+        rec_raw = sn.get("recorded_at")
+        rec_dt = datetime.fromisoformat(rec_raw) if isinstance(rec_raw, str) and rec_raw else datetime.now(timezone.utc)
+        db.add(SmartSnapshot(
+            id=sn["id"],
+            drive_id=sn["drive_id"],
+            recorded_at=rec_dt,
+            health_status=sn.get("health_status", "UNKNOWN"),
+            temperature_c=sn.get("temperature_c"),
+            power_on_hours=sn.get("power_on_hours"),
+            power_cycle_count=sn.get("power_cycle_count"),
+            wear_level_pct=sn.get("wear_level_pct"),
+            reallocated_sectors=sn.get("reallocated_sectors"),
+            pending_sectors=sn.get("pending_sectors"),
+            data_units_written_tb=sn.get("data_units_written_tb"),
+            raw_format=sn.get("raw_format", "unknown"),
+            raw_payload=sn.get("raw_payload", ""),
+            parsed_attributes=sn.get("parsed_attributes", []),
+        ))
+
+    for w in data.get("wishlist_items", []):
+        db.add(WishlistItem(
+            id=w["id"],
+            name=w["name"],
+            role=w.get("role", "Storage"),
+            brand=w.get("brand", ""),
+            model=w.get("model", ""),
+            estimated_cost=w.get("estimated_cost"),
+            priority=w.get("priority", "Medium"),
+            status=w.get("status", "Researching"),
+            url=w.get("url", ""),
+            description=w.get("description", ""),
+            custom_fields=w.get("custom_fields", {}),
+        ))
+
+    if "custom_field_defs" in data and data["custom_field_defs"]:
+        db.query(CustomFieldDef).delete()
+        db.flush()
+        for fd in data["custom_field_defs"]:
+            db.add(CustomFieldDef(
+                id=fd["id"],
+                entity_type=fd["entity_type"],
+                field_name=fd["field_name"],
+                field_type=fd.get("field_type", "text"),
+                unit=fd.get("unit", ""),
+                sort_order=fd.get("sort_order", 0),
+            ))
+
+    if "app_settings" in data and data["app_settings"]:
+        for a in data["app_settings"]:
+            existing = db.get(AppSetting, a["key"])
+            if existing:
+                existing.value = str(a["value"])
+            else:
+                db.add(AppSetting(key=a["key"], value=str(a["value"])))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
     db.commit()
@@ -515,7 +812,7 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
     return {key: len(data.get(key, [])) for key in data}
 
 
-def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tuple[str, str]:
+def export_csv(db: Session, entity: Literal["ips", "devices", "subnets", "drives", "transactions"]) -> tuple[str, str]:
     buf = io.StringIO()
     writer = csv.writer(buf)
     date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -577,6 +874,61 @@ def export_csv(db: Session, entity: Literal["ips", "devices", "subnets"]) -> tup
                 d.notes or "",
             ])
         return buf.getvalue(), f"coreipam_devices_{date_tag}.csv"
+
+    if entity == "drives":
+        writer.writerow([
+            "Name", "Model", "Type", "Interface", "Capacity (GB)", "Serial Number",
+            "Assigned Device", "Status", "SMART Health", "Temp (C)", "Power On Hours", "Description",
+        ])
+        latest_by_drive: dict[int, SmartSnapshot] = {}
+        for sn in db.query(SmartSnapshot).order_by(SmartSnapshot.recorded_at.desc(), SmartSnapshot.id.desc()).all():
+            if sn.drive_id not in latest_by_drive:
+                latest_by_drive[sn.drive_id] = sn
+        rows = db.query(StorageDrive).options(joinedload(StorageDrive.device)).order_by(StorageDrive.name).all()
+        for dr in rows:
+            sn = latest_by_drive.get(dr.id)
+            writer.writerow([
+                dr.name,
+                dr.model,
+                dr.drive_type,
+                dr.interface,
+                dr.capacity_gb,
+                dr.serial_number,
+                dr.device.name if dr.device else "",
+                dr.status,
+                sn.health_status if sn else "UNKNOWN",
+                sn.temperature_c if sn and sn.temperature_c is not None else "",
+                sn.power_on_hours if sn and sn.power_on_hours is not None else "",
+                dr.description,
+            ])
+        return buf.getvalue(), f"coreipam_drives_{date_tag}.csv"
+
+    if entity == "transactions":
+        writer.writerow([
+            "Item", "Category", "Qty", "Cost", "Sold Price", "Purchase Date", "Sold Date",
+            "Vendor", "Status", "Linked Device", "Description",
+        ])
+        rows = (
+            db.query(Transaction)
+            .options(joinedload(Transaction.linked_device))
+            .order_by(Transaction.sort_order.asc(), Transaction.id.asc())
+            .all()
+        )
+        for tx in rows:
+            writer.writerow([
+                tx.item_name,
+                tx.category,
+                tx.quantity,
+                tx.cost,
+                tx.sold_price if tx.sold_price is not None else "",
+                tx.purchase_date,
+                tx.sold_date,
+                tx.vendor,
+                tx.status,
+                tx.linked_device.name if tx.linked_device else "",
+                tx.description,
+            ])
+        return buf.getvalue(), f"coreipam_transactions_{date_tag}.csv"
 
     writer.writerow([
         "CIDR", "Site", "VLAN", "Gateway", "DHCP Start", "DHCP End",
