@@ -235,7 +235,21 @@ class DeviceRoleOptionRead(DeviceRoleOptionBase):
 
 
 # --- Generic Dropdown Options ---
-OptionCategory = Literal["link_type", "wireless_security", "vpn_protocol"]
+OptionCategory = Literal[
+    "link_type",
+    "wireless_security",
+    "vpn_protocol",
+    "hardware_type",
+    "device_status",
+    "component_category",
+    "drive_type",
+    "drive_interface",
+    "drive_status",
+    "purchase_category",
+    "purchase_status",
+    "wishlist_role",
+    "wishlist_status",
+]
 LineStyle = Literal["solid", "dashed", "dotted", "long-dash"]
 
 
@@ -244,12 +258,14 @@ class OptionItemCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     color: str | None = Field(default=None, max_length=32)
     line_style: LineStyle | None = None
+    sort_order: int = 0
 
 
 class OptionItemUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     color: str | None = Field(default=None, max_length=32)
     line_style: LineStyle | None = None
+    sort_order: int | None = None
 
 
 class OptionItemRead(BaseModel):
@@ -259,6 +275,7 @@ class OptionItemRead(BaseModel):
     name: str
     color: str | None = None
     line_style: LineStyle | None = None
+    sort_order: int = 0
 
 
 # --- Devices ---
@@ -279,6 +296,12 @@ class DeviceBase(BaseModel):
     color: str | None = Field(default=None, max_length=32)
     notes: str | None = None
     custom_fields: CustomFields = Field(default_factory=dict)
+    status: str = Field(default="Active", max_length=32)
+    hardware_type: str | None = Field(default=None, max_length=64)
+    os: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=255)
+    hardware_tracked: bool = False
+    hardware_sort_order: int = 0
 
 
 class DeviceCreate(DeviceBase):
@@ -302,6 +325,12 @@ class DeviceUpdate(BaseModel):
     color: str | None = Field(default=None, max_length=32)
     notes: str | None = None
     custom_fields: CustomFields | None = None
+    status: str | None = Field(default=None, max_length=32)
+    hardware_type: str | None = Field(default=None, max_length=64)
+    os: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=255)
+    hardware_tracked: bool | None = None
+    hardware_sort_order: int | None = None
 
 
 class DeviceRead(DeviceBase):
@@ -313,6 +342,9 @@ class DeviceRead(DeviceBase):
     parent_device_name: str | None = None
     ip_count: int = 0
     child_count: int = 0
+    component_count: int = 0
+    drive_count: int = 0
+    total_linked_cost: float = 0.0
 
 
 # --- Links ---
@@ -473,6 +505,35 @@ class AuditLogRead(BaseModel):
     created_at: datetime
 
 
+class StorageBreakdownItem(BaseModel):
+    drive_type: str
+    count: int
+    capacity_gb: float
+
+
+class DashboardHardwareSummary(BaseModel):
+    tracked_devices: int = 0
+    active_devices: int = 0
+    total_components: int = 0
+    total_drives: int = 0
+    total_capacity_gb: float = 0.0
+    drives_in_use: int = 0
+    drives_spare: int = 0
+    storage_by_type: list[StorageBreakdownItem] = Field(default_factory=list)
+    health_counts: dict[str, int] = Field(
+        default_factory=lambda: {"PASSED": 0, "WARNING": 0, "FAILED": 0, "UNKNOWN": 0}
+    )
+    total_transactions: int = 0
+    total_spent: float = 0.0
+    total_sold: float = 0.0
+    net_cost: float = 0.0
+    wishlist_count: int = 0
+    wishlist_active_budget: float = 0.0
+    wishlist_high_priority: int = 0
+    currency_symbol: str = "$"
+    currency_code: str = "AUD"
+
+
 class DashboardResponse(BaseModel):
     total_sites: int
     total_racks: int
@@ -485,6 +546,7 @@ class DashboardResponse(BaseModel):
     total_vpns: int
     subnets: list[SubnetRead]
     recent_changes: list[AuditLogRead]
+    hardware_summary: DashboardHardwareSummary = Field(default_factory=DashboardHardwareSummary)
 
 
 class SearchResultItem(BaseModel):
@@ -659,4 +721,496 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserRead
+
+
+# --- Hardware Components, Storage/SMART, Ledger & Wishlist ---
+class LinkedDriveRef(BaseModel):
+    id: int
+    name: str
+
+
+class LinkedTxSummary(BaseModel):
+    id: int
+    item_name: str
+    cost: float
+    quantity: int
+    sold_price: float | None = None
+    purchase_date: str = ""
+    vendor: str = ""
+    status: str = "Owned"
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+
+
+class LinkedSubitemSummary(BaseModel):
+    id: int
+    transaction_id: int
+    name: str
+    category: str
+    quantity: int
+    status: str = "Owned"
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+    bundle_name: str = ""
+    bundle_cost: float = 0.0
+    purchase_date: str = ""
+    vendor: str = ""
+
+
+class ReorderRequest(BaseModel):
+    ordered_ids: list[int] = Field(default_factory=list)
+
+
+class DeviceComponentCreate(BaseModel):
+    category: str = Field(..., min_length=1, max_length=64)
+    model_spec: str = Field(default="", max_length=255)
+    summary: str = Field(default="", max_length=255)
+    quantity: int = Field(default=1, ge=1)
+    custom_fields: CustomFields = Field(default_factory=dict)
+    linked_transaction_ids: list[int] | None = None
+    linked_subitem_ids: list[int] | None = None
+
+
+class DeviceComponentUpdate(BaseModel):
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    model_spec: str | None = Field(default=None, max_length=255)
+    summary: str | None = Field(default=None, max_length=255)
+    quantity: int | None = Field(default=None, ge=1)
+    custom_fields: CustomFields | None = None
+    linked_transaction_ids: list[int] | None = None
+    linked_subitem_ids: list[int] | None = None
+
+
+class DeviceComponentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    device_id: int
+    category: str
+    model_spec: str = ""
+    summary: str = ""
+    quantity: int = 1
+    custom_fields: CustomFields = Field(default_factory=dict)
+    sort_order: int = 0
+    created_at: datetime
+    updated_at: datetime
+    linked_transactions: list[LinkedTxSummary] = Field(default_factory=list)
+    linked_subitems: list[LinkedSubitemSummary] = Field(default_factory=list)
+
+
+class SmartAttribute(BaseModel):
+    id: str
+    name: str
+    value: str
+    raw: str | None = None
+
+
+class SmartSnapshotRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    drive_id: int
+    recorded_at: datetime
+    health_status: str = "UNKNOWN"
+    temperature_c: float | None = None
+    power_on_hours: int | None = None
+    power_cycle_count: int | None = None
+    wear_level_pct: float | None = None
+    reallocated_sectors: int | None = None
+    pending_sectors: int | None = None
+    data_units_written_tb: float | None = None
+    raw_format: str = "unknown"
+    raw_payload: str = ""
+    parsed_attributes: list[SmartAttribute] = Field(default_factory=list)
+
+
+class SmartInspectRequest(BaseModel):
+    raw_payload: str = Field(..., min_length=1)
+    drive_id: int | None = None
+
+
+class SmartInspectCandidate(BaseModel):
+    index: int
+    model: str | None = None
+    serial_number: str | None = None
+    capacity_gb: float | None = None
+    health_status: str = "UNKNOWN"
+    temperature_c: float | None = None
+    power_on_hours: int | None = None
+    raw_format: str = "unknown"
+
+
+class SmartInspectResponse(BaseModel):
+    count: int
+    recommended_index: int
+    candidates: list[SmartInspectCandidate] = Field(default_factory=list)
+
+
+class SmartImportRequest(BaseModel):
+    raw_payload: str = Field(..., min_length=1)
+    auto_fill: bool = True
+    drive_index: int | None = None
+
+
+class StorageDriveBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    model: str = Field(default="", max_length=160)
+    drive_type: str = Field(default="NVMe SSD", max_length=64)
+    interface: str = Field(default="NVMe PCIe", max_length=64)
+    capacity_gb: float = Field(default=0.0, ge=0.0)
+    capacity_label: str = Field(default="", max_length=64)
+    serial_number: str = Field(default="", max_length=120)
+    device_id: int | None = None
+    linked_transaction_id: int | None = None
+    linked_subitem_id: int | None = None
+    status: str = Field(default="In Use", max_length=32)
+    description: str = ""
+    custom_fields: CustomFields = Field(default_factory=dict)
+
+
+class StorageDriveCreate(StorageDriveBase):
+    pass
+
+
+class StorageDriveUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    model: str | None = Field(default=None, max_length=160)
+    drive_type: str | None = Field(default=None, max_length=64)
+    interface: str | None = Field(default=None, max_length=64)
+    capacity_gb: float | None = Field(default=None, ge=0.0)
+    capacity_label: str | None = Field(default=None, max_length=64)
+    serial_number: str | None = Field(default=None, max_length=120)
+    device_id: int | None = None
+    linked_transaction_id: int | None = None
+    linked_subitem_id: int | None = None
+    status: str | None = Field(default=None, max_length=32)
+    description: str | None = None
+    custom_fields: CustomFields | None = None
+
+
+class StorageDriveRead(StorageDriveBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    created_at: datetime
+    updated_at: datetime
+    device_name: str | None = None
+    linked_transaction_name: str | None = None
+    linked_transaction_cost: float | None = None
+    linked_transaction_date: str | None = None
+    linked_subitem_name: str | None = None
+    latest_smart: SmartSnapshotRead | None = None
+
+
+class StorageDriveSummary(BaseModel):
+    id: int
+    name: str
+    model: str = ""
+    drive_type: str = "NVMe SSD"
+    capacity_gb: float = 0.0
+    capacity_label: str = ""
+    status: str = "In Use"
+    latest_health: str = "UNKNOWN"
+    latest_temp_c: float | None = None
+
+
+class HardwareDeviceRead(DeviceRead):
+    components: list[DeviceComponentRead] = Field(default_factory=list)
+    assigned_drives: list[StorageDriveSummary] = Field(default_factory=list)
+    linked_transactions: list[LinkedTxSummary] = Field(default_factory=list)
+    linked_subitems: list[LinkedSubitemSummary] = Field(default_factory=list)
+
+
+class TransactionSubitemInput(BaseModel):
+    id: int | None = None
+    name: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(default="CPU", max_length=64)
+    quantity: int = Field(default=1, ge=1)
+    sold_price: float | None = None
+    sold_date: str = Field(default="", max_length=32)
+    buyer_notes: str = ""
+    status: str | None = Field(default=None, max_length=32)
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+
+
+class TransactionSubitemUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, max_length=64)
+    quantity: int | None = Field(default=None, ge=1)
+    sold_price: float | None = None
+    sold_date: str | None = Field(default=None, max_length=32)
+    buyer_notes: str | None = None
+    status: str | None = Field(default=None, max_length=32)
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+
+
+class TransactionSubitemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    transaction_id: int
+    name: str
+    category: str = "CPU"
+    quantity: int = 1
+    sold_price: float | None = None
+    sold_date: str = ""
+    buyer_notes: str = ""
+    status: str = "Owned"
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+    linked_device_name: str | None = None
+    linked_component_category: str | None = None
+    linked_component_spec: str | None = None
+    linked_drives: list[LinkedDriveRef] = Field(default_factory=list)
+    sort_order: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class TransactionCreate(BaseModel):
+    item_name: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(default="Server / PC", max_length=64)
+    quantity: int = Field(default=1, ge=1)
+    cost: float = 0.0
+    sold_price: float | None = None
+    purchase_date: str = Field(default="", max_length=32)
+    sold_date: str = Field(default="", max_length=32)
+    vendor: str = Field(default="", max_length=120)
+    status: str | None = Field(default=None, max_length=32)
+    description: str = ""
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
+    subitems: list[TransactionSubitemInput] = Field(default_factory=list)
+
+
+class TransactionUpdate(BaseModel):
+    item_name: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, max_length=64)
+    quantity: int | None = Field(default=None, ge=1)
+    cost: float | None = None
+    sold_price: float | None = None
+    purchase_date: str | None = Field(default=None, max_length=32)
+    sold_date: str | None = Field(default=None, max_length=32)
+    vendor: str | None = Field(default=None, max_length=120)
+    status: str | None = Field(default=None, max_length=32)
+    description: str | None = None
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+    custom_fields: CustomFields | None = None
+    subitems: list[TransactionSubitemInput] | None = None
+
+
+class TransactionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    item_name: str
+    category: str = "Server / PC"
+    quantity: int = 1
+    cost: float = 0.0
+    sold_price: float | None = None
+    purchase_date: str = ""
+    sold_date: str = ""
+    vendor: str = ""
+    status: str = "Owned"
+    description: str = ""
+    linked_device_id: int | None = None
+    linked_component_id: int | None = None
+    linked_device_name: str | None = None
+    linked_component_category: str | None = None
+    linked_component_spec: str | None = None
+    custom_fields: CustomFields = Field(default_factory=dict)
+    sort_order: int = 0
+    created_at: datetime
+    updated_at: datetime
+    linked_drives: list[LinkedDriveRef] = Field(default_factory=list)
+    subitems: list[TransactionSubitemRead] = Field(default_factory=list)
+    subitems_sold_total: float = 0.0
+    effective_sold_price: float | None = None
+
+
+class WishlistItemBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    role: str = Field(default="Storage", max_length=64)
+    brand: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=120)
+    estimated_cost: float | None = None
+    priority: Literal["High", "Medium", "Low"] = "Medium"
+    status: str = Field(default="Researching", max_length=32)
+    url: str = Field(default="", max_length=500)
+    description: str = ""
+    custom_fields: CustomFields = Field(default_factory=dict)
+
+
+class WishlistItemCreate(WishlistItemBase):
+    pass
+
+
+class WishlistItemUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    role: str | None = Field(default=None, max_length=64)
+    brand: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=120)
+    estimated_cost: float | None = None
+    priority: Literal["High", "Medium", "Low"] | None = None
+    status: str | None = Field(default=None, max_length=32)
+    url: str | None = Field(default=None, max_length=500)
+    description: str | None = None
+    custom_fields: CustomFields | None = None
+
+
+class WishlistItemRead(WishlistItemBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class WishlistPurchaseRequest(BaseModel):
+    actual_cost: float | None = None
+    purchase_date: str | None = Field(default=None, max_length=32)
+    vendor: str = Field(default="", max_length=120)
+    linked_device_id: int | None = None
+
+
+class WishlistPurchaseResponse(BaseModel):
+    wishlist_item: WishlistItemRead
+    transaction: TransactionRead
+
+
+class CustomFieldDefCreate(BaseModel):
+    entity_type: Literal["device", "component", "transaction", "drive", "wishlist"]
+    field_name: str = Field(..., min_length=1, max_length=64)
+    field_type: Literal["text", "number", "url", "date"] = "text"
+    unit: str = Field(default="", max_length=32)
+
+
+class CustomFieldDefUpdate(BaseModel):
+    field_name: str | None = Field(default=None, min_length=1, max_length=64)
+    field_type: Literal["text", "number", "url", "date"] | None = None
+    unit: str | None = Field(default=None, max_length=32)
+
+
+class CustomFieldDefRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    entity_type: str
+    field_name: str
+    field_type: str
+    unit: str = ""
+    sort_order: int = 0
+    created_at: datetime
+
+
+# --- Hardware Tracker Migration Wizard ---
+class HTNodeMatchCandidate(BaseModel):
+    device_id: int
+    name: str
+    role: str
+    primary_ip: str | None = None
+    model: str | None = None
+    score: int
+    reason: str
+
+
+class HTNodePreview(BaseModel):
+    ht_id: str
+    name: str
+    node_role: str = ""
+    node_type: str = "Server"
+    status: str = "Active"
+    ip_address: str = ""
+    os: str = ""
+    location: str = ""
+    component_count: int = 0
+    drive_count: int = 0
+    linked_tx_count: int = 0
+    confidence: Literal["high", "medium", "low", "none"] = "none"
+    suggested_action: Literal["merge", "create", "skip"] = "create"
+    suggested_device_id: int | None = None
+    suggest_backfill_model: bool = False
+    match_reason: str = ""
+    candidates: list[HTNodeMatchCandidate] = Field(default_factory=list)
+
+
+class HTUnlinkedTxPreview(BaseModel):
+    ht_id: str
+    item_name: str
+    category: str = ""
+    cost: float = 0.0
+    purchase_date: str = ""
+    vendor: str = ""
+    status: str = "Owned"
+    suggested_device_id: int | None = None
+    suggested_device_name: str | None = None
+    confidence: Literal["high", "medium", "low", "none"] = "none"
+    match_reason: str = ""
+    is_duplicate: bool = False
+
+
+class HTUnlinkedDrivePreview(BaseModel):
+    ht_id: str
+    name: str
+    model: str = ""
+    drive_type: str = ""
+    capacity_label: str = ""
+    serial_number: str = ""
+    status: str = "In Use"
+    suggested_device_id: int | None = None
+    suggested_device_name: str | None = None
+    confidence: Literal["high", "medium", "low", "none"] = "none"
+    match_reason: str = ""
+    is_duplicate: bool = False
+
+
+class HTCoreDeviceOption(BaseModel):
+    id: int
+    name: str
+    role: str
+    site_id: int
+    site_name: str | None = None
+    primary_ip: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+
+
+class HTImportPreviewResponse(BaseModel):
+    counts: dict[str, int] = Field(default_factory=dict)
+    node_previews: list[HTNodePreview] = Field(default_factory=list)
+    unlinked_tx_previews: list[HTUnlinkedTxPreview] = Field(default_factory=list)
+    unlinked_drive_previews: list[HTUnlinkedDrivePreview] = Field(default_factory=list)
+    duplicate_wishlist_ids: list[str] = Field(default_factory=list)
+    physical_devices: list[HTCoreDeviceOption] = Field(default_factory=list)
+    default_site_id: int | None = None
+
+
+class HTNodeMappingDecision(BaseModel):
+    ht_id: str
+    action: Literal["merge", "create", "skip"] = "create"
+    target_device_id: int | None = None
+    site_id: int | None = None
+    role: str | None = None
+    backfill_model: bool = False
+
+
+class HTDeviceLinkDecision(BaseModel):
+    ht_id: str
+    target_device_id: int | None = None
+    backfill_model: bool = False
+    skip: bool = False
+
+
+class HTImportCommitRequest(BaseModel):
+    payload: dict[str, Any]
+    node_mappings: list[HTNodeMappingDecision] = Field(default_factory=list)
+    unlinked_tx_links: list[HTDeviceLinkDecision] = Field(default_factory=list)
+    unlinked_drive_links: list[HTDeviceLinkDecision] = Field(default_factory=list)
+    skip_duplicate_wishlist_ids: list[str] = Field(default_factory=list)
+    import_options: bool = True
+    import_field_defs: bool = True
+    import_settings: bool = True
+
+
+class HTImportCommitResponse(BaseModel):
+    status: str = "ok"
+    pre_import_snapshot: str
+    imported: dict[str, int] = Field(default_factory=dict)
 

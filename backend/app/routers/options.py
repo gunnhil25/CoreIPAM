@@ -4,7 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Link, OptionItem, VPN, WirelessSSID
+from app.models import (
+    Device,
+    DeviceComponent,
+    Link,
+    OptionItem,
+    StorageDrive,
+    Transaction,
+    TransactionSubitem,
+    VPN,
+    WirelessSSID,
+    WishlistItem,
+)
 from app.schemas import OptionCategory, OptionItemCreate, OptionItemRead, OptionItemUpdate
 from app.services.audit import log_change
 from app.services.auth import get_current_user, require_editor
@@ -35,7 +46,7 @@ def list_options(
     q = db.query(OptionItem)
     if category:
         q = q.filter(OptionItem.category == category)
-    rows = q.order_by(OptionItem.category, OptionItem.name).all()
+    rows = q.order_by(OptionItem.category, OptionItem.sort_order, OptionItem.name).all()
     return [OptionItemRead.model_validate(r) for r in rows]
 
 
@@ -62,6 +73,7 @@ def create_option(payload: OptionItemCreate, db: Session = Depends(get_db)) -> O
         name=cleaned,
         color=color or None,
         line_style=payload.line_style,
+        sort_order=payload.sort_order,
     )
     db.add(item)
     db.flush()
@@ -102,11 +114,35 @@ def update_option(
                 db.query(WirelessSSID).filter(WirelessSSID.security == old_name).update({WirelessSSID.security: cleaned})
             elif item.category == "vpn_protocol":
                 db.query(VPN).filter(VPN.protocol == old_name).update({VPN.protocol: cleaned})
+            elif item.category == "hardware_type":
+                db.query(Device).filter(Device.hardware_type == old_name).update({Device.hardware_type: cleaned})
+            elif item.category == "device_status":
+                db.query(Device).filter(Device.status == old_name).update({Device.status: cleaned})
+            elif item.category == "component_category":
+                db.query(DeviceComponent).filter(DeviceComponent.category == old_name).update({DeviceComponent.category: cleaned})
+                db.query(TransactionSubitem).filter(TransactionSubitem.category == old_name).update({TransactionSubitem.category: cleaned})
+            elif item.category == "drive_type":
+                db.query(StorageDrive).filter(StorageDrive.drive_type == old_name).update({StorageDrive.drive_type: cleaned})
+            elif item.category == "drive_interface":
+                db.query(StorageDrive).filter(StorageDrive.interface == old_name).update({StorageDrive.interface: cleaned})
+            elif item.category == "drive_status":
+                db.query(StorageDrive).filter(StorageDrive.status == old_name).update({StorageDrive.status: cleaned})
+            elif item.category == "purchase_category":
+                db.query(Transaction).filter(Transaction.category == old_name).update({Transaction.category: cleaned})
+            elif item.category == "purchase_status":
+                db.query(Transaction).filter(Transaction.status == old_name).update({Transaction.status: cleaned})
+                db.query(TransactionSubitem).filter(TransactionSubitem.status == old_name).update({TransactionSubitem.status: cleaned})
+            elif item.category == "wishlist_role":
+                db.query(WishlistItem).filter(WishlistItem.role == old_name).update({WishlistItem.role: cleaned})
+            elif item.category == "wishlist_status":
+                db.query(WishlistItem).filter(WishlistItem.status == old_name).update({WishlistItem.status: cleaned})
             log_change(db, "update", "option_item", item.id, f"Renamed {item.category} '{old_name}' → '{cleaned}'")
     if "color" in data:
         item.color = data["color"].strip() if data["color"] else None
     if "line_style" in data:
         item.line_style = data["line_style"]
+    if "sort_order" in data and data["sort_order"] is not None:
+        item.sort_order = data["sort_order"]
     db.commit()
     db.refresh(item)
     return OptionItemRead.model_validate(item)

@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
 from app.services.auth import get_current_user, require_editor
-from app.models import Device, DeviceRoleOption, IPAddress, Site
+from app.models import Device, DeviceComponent, DeviceRoleOption, IPAddress, Site, StorageDrive, Transaction
+from app.routers.options import ensure_option_item
 from app.schemas import (
     DeviceCreate,
     DeviceRead,
@@ -21,12 +22,39 @@ from app.services.ipam import normalize_web_url, validate_rack_placement
 router = APIRouter(prefix="/devices", tags=["devices"])
 
 
-def _to_read(db: Session, d: Device, child_count_override: int | None = None) -> DeviceRead:
+def _to_read(
+    db: Session,
+    d: Device,
+    child_count_override: int | None = None,
+    component_count_override: int | None = None,
+    drive_count_override: int | None = None,
+    linked_cost_override: float | None = None,
+) -> DeviceRead:
     parent_name = d.parent_device.name if d.parent_device else None
     child_count = (
         child_count_override
         if child_count_override is not None
         else db.query(Device).filter(Device.parent_device_id == d.id).count()
+    )
+    component_count = (
+        component_count_override
+        if component_count_override is not None
+        else db.query(func.count(DeviceComponent.id)).filter(DeviceComponent.device_id == d.id).scalar() or 0
+    )
+    drive_count = (
+        drive_count_override
+        if drive_count_override is not None
+        else db.query(func.count(StorageDrive.id)).filter(StorageDrive.device_id == d.id).scalar() or 0
+    )
+    total_linked_cost = (
+        linked_cost_override
+        if linked_cost_override is not None
+        else float(
+            db.query(func.coalesce(func.sum(Transaction.cost), 0.0))
+            .filter(Transaction.linked_device_id == d.id)
+            .scalar()
+            or 0.0
+        )
     )
     return DeviceRead(
         id=d.id,
@@ -46,12 +74,21 @@ def _to_read(db: Session, d: Device, child_count_override: int | None = None) ->
         color=d.color,
         notes=d.notes,
         custom_fields=d.custom_fields or {},
+        status=d.status or "Active",
+        hardware_type=d.hardware_type,
+        os=d.os,
+        location=d.location,
+        hardware_tracked=bool(d.hardware_tracked),
+        hardware_sort_order=d.hardware_sort_order or 0,
         site_name=d.site.name if d.site else None,
         rack_name=d.rack.name if d.rack else None,
         primary_ip_address=d.primary_ip.ip_address if d.primary_ip else None,
         parent_device_name=parent_name,
         ip_count=len(d.ip_addresses),
         child_count=child_count,
+        component_count=component_count,
+        drive_count=drive_count,
+        total_linked_cost=total_linked_cost,
     )
 
 
@@ -207,7 +244,35 @@ def list_devices(
         .group_by(Device.parent_device_id)
         .all()
     )
-    return [_to_read(db, d, child_count_override=child_counts.get(d.id, 0)) for d in devices]
+    component_counts = dict(
+        db.query(DeviceComponent.device_id, func.count(DeviceComponent.id))
+        .group_by(DeviceComponent.device_id)
+        .all()
+    )
+    drive_counts = dict(
+        db.query(StorageDrive.device_id, func.count(StorageDrive.id))
+        .filter(StorageDrive.device_id.isnot(None))
+        .group_by(StorageDrive.device_id)
+        .all()
+    )
+    linked_costs = {
+        dev_id: float(total or 0.0)
+        for dev_id, total in db.query(Transaction.linked_device_id, func.coalesce(func.sum(Transaction.cost), 0.0))
+        .filter(Transaction.linked_device_id.isnot(None))
+        .group_by(Transaction.linked_device_id)
+        .all()
+    }
+    return [
+        _to_read(
+            db,
+            d,
+            child_count_override=child_counts.get(d.id, 0),
+            component_count_override=component_counts.get(d.id, 0),
+            drive_count_override=drive_counts.get(d.id, 0),
+            linked_cost_override=linked_costs.get(d.id, 0.0),
+        )
+        for d in devices
+    ]
 
 
 @router.post("", response_model=DeviceRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
@@ -229,6 +294,12 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
         data["mac_address"] = data["mac_address"].strip() or None
     if data.get("color") is not None:
         data["color"] = data["color"].strip() or None
+    if data.get("status"):
+        data["status"] = data["status"].strip() or "Active"
+        ensure_option_item(db, "device_status", data["status"])
+    if data.get("hardware_type"):
+        data["hardware_type"] = data["hardware_type"].strip() or None
+        ensure_option_item(db, "hardware_type", data["hardware_type"])
     _ensure_role_option(db, data["role"])
     d = Device(**data)
     db.add(d)
@@ -279,6 +350,12 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
         data["mac_address"] = data["mac_address"].strip() or None
     if "color" in data and data["color"] is not None:
         data["color"] = data["color"].strip() or None
+    if "status" in data and data["status"] is not None:
+        data["status"] = data["status"].strip() or "Active"
+        ensure_option_item(db, "device_status", data["status"])
+    if "hardware_type" in data and data["hardware_type"] is not None:
+        data["hardware_type"] = data["hardware_type"].strip() or None
+        ensure_option_item(db, "hardware_type", data["hardware_type"])
     for k, v in data.items():
         setattr(d, k, v)
     if primary_ip is not None and primary_ip.device_id is None:
