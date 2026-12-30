@@ -57,6 +57,7 @@ export const SettingsPage: React.FC = () => {
     settings,
     getOptionsForCategory,
     getFieldDefsForEntity,
+    setLocalSetting,
     updateSettings,
     refreshHardwareSettings,
   } = useHardwareSettings();
@@ -427,6 +428,75 @@ export const SettingsPage: React.FC = () => {
               />
               <span>Compact hardware tables</span>
             </label>
+          </div>
+
+          <div className="pt-3 border-t space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-medium text-[var(--fg)]">Translucent Top Bar</div>
+                <div className="text-[11px] text-[var(--fg-muted)]">
+                  Frosted glass effect on the sticky header bar while scrolling
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.topbar_translucent !== 'false'}
+                onClick={() =>
+                  updateSettings({
+                    topbar_translucent: String(settings.topbar_translucent === 'false'),
+                  })
+                }
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  settings.topbar_translucent !== 'false' ? 'bg-indigo-500' : 'bg-[var(--surface-2)] border'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                    settings.topbar_translucent !== 'false' ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settings.topbar_translucent !== 'false' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--fg-muted)]">Top Bar Opacity (lower = more translucent)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold tabular-nums">
+                      {settings.topbar_opacity || '55'}%
+                    </span>
+                    {(settings.topbar_opacity || '55') !== '55' && (
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ topbar_opacity: '55' })}
+                        className="text-[10px] text-[var(--accent-fg)] hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={95}
+                  step={5}
+                  value={Number(settings.topbar_opacity ?? 55)}
+                  onChange={(e) => setLocalSetting('topbar_opacity', e.target.value)}
+                  onPointerUp={(e) => updateSettings({ topbar_opacity: (e.target as HTMLInputElement).value })}
+                  onKeyUp={(e) => updateSettings({ topbar_opacity: (e.target as HTMLInputElement).value })}
+                  onBlur={(e) => updateSettings({ topbar_opacity: e.target.value })}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-[var(--fg-muted)]">
+                  <span>15% (Very glass)</span>
+                  <span>55% (Default)</span>
+                  <span>95% (Nearly solid)</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

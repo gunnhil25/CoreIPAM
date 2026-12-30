@@ -16,6 +16,8 @@ DEFAULT_APP_SETTINGS: dict[str, str] = {
     "currency_symbol": "$",
     "currency_code": "AUD",
     "compact_tables": "false",
+    "topbar_translucent": "true",
+    "topbar_opacity": "55",
 }
 
 

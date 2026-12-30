@@ -6,6 +6,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   currency_symbol: '$',
   currency_code: 'AUD',
   compact_tables: 'false',
+  topbar_translucent: 'true',
+  topbar_opacity: '55',
 };
 
 interface HardwareSettingsContextValue {
@@ -17,6 +19,7 @@ interface HardwareSettingsContextValue {
   getOptionNames: (category: OptionCategory) => string[];
   getOptionColor: (category: OptionCategory, name: string, fallback?: string) => string;
   getFieldDefsForEntity: (entity: FieldDefEntityType) => CustomFieldDef[];
+  setLocalSetting: (key: string, value: string) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   refreshHardwareSettings: () => Promise<void>;
 }
@@ -47,11 +50,16 @@ export const HardwareSettingsProvider: React.FC<{ children: React.ReactNode }> =
     refreshHardwareSettings();
   }, [refreshHardwareSettings]);
 
+  const setLocalSetting = useCallback((key: string, value: string) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
     const cleanPatch: Record<string, string> = {};
     for (const [k, v] of Object.entries(patch)) {
       if (v !== undefined) cleanPatch[k] = String(v);
     }
+    setSettings((prev) => ({ ...prev, ...cleanPatch }));
     const updated = await api.put<AppSettings>('/settings', cleanPatch);
     setSettings({ ...DEFAULT_SETTINGS, ...updated });
   }, []);
@@ -125,6 +133,7 @@ export const HardwareSettingsProvider: React.FC<{ children: React.ReactNode }> =
       getOptionNames,
       getOptionColor,
       getFieldDefsForEntity,
+      setLocalSetting,
       updateSettings,
       refreshHardwareSettings,
     }),
@@ -137,6 +146,7 @@ export const HardwareSettingsProvider: React.FC<{ children: React.ReactNode }> =
       getOptionNames,
       getOptionColor,
       getFieldDefsForEntity,
+      setLocalSetting,
       updateSettings,
       refreshHardwareSettings,
     ]

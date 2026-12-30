@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useHardwareSettings } from '../context/HardwareSettingsContext';
 import { Badge } from './Badge';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
@@ -108,7 +109,11 @@ const AnimatedHamburgerIcon: React.FC<{ collapsed: boolean }> = ({ collapsed }) 
 export const Layout: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const { user, authEnabled, logout } = useAuth();
+  const { settings } = useHardwareSettings();
   const location = useLocation();
+  const topbarTranslucent = settings.topbar_translucent !== 'false';
+  const rawOpacity = Number(settings.topbar_opacity ?? 55);
+  const topbarOpacity = Number.isFinite(rawOpacity) ? Math.min(95, Math.max(15, rawOpacity)) : 55;
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -358,7 +363,16 @@ export const Layout: React.FC = () => {
       </div>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 px-4 lg:px-6 border-b bg-[var(--surface)]/85 backdrop-blur-sm sticky top-0 z-30 flex items-center justify-between gap-3">
+        <header
+          className={`h-14 px-4 lg:px-6 border-b sticky top-0 z-30 flex items-center justify-between gap-3 transition-[background-color,backdrop-filter] duration-200 ${
+            topbarTranslucent ? 'backdrop-blur-md backdrop-saturate-150' : ''
+          }`}
+          style={{
+            backgroundColor: topbarTranslucent
+              ? `color-mix(in srgb, var(--surface) ${topbarOpacity}%, transparent)`
+              : 'var(--surface)',
+          }}
+        >
           <div className="flex items-center gap-2.5">
             {/* Mobile hamburger */}
             <button
