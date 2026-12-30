@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
+import { HardwareSettingsProvider } from './context/HardwareSettingsContext';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -14,6 +15,10 @@ const SubnetDetailPage = lazy(() => import('./pages/SubnetDetailPage').then((m) 
 const IPGridsPage = lazy(() => import('./pages/IPGridsPage').then((m) => ({ default: m.IPGridsPage })));
 const IPAddressesPage = lazy(() => import('./pages/IPAddressesPage').then((m) => ({ default: m.IPAddressesPage })));
 const DevicesPage = lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
+const ActiveHardwarePage = lazy(() => import('./pages/ActiveHardwarePage').then((m) => ({ default: m.ActiveHardwarePage })));
+const StorageDrivesPage = lazy(() => import('./pages/StorageDrivesPage').then((m) => ({ default: m.StorageDrivesPage })));
+const PurchaseHistoryPage = lazy(() => import('./pages/PurchaseHistoryPage').then((m) => ({ default: m.PurchaseHistoryPage })));
+const WishlistPage = lazy(() => import('./pages/WishlistPage').then((m) => ({ default: m.WishlistPage })));
 const LinksPage = lazy(() => import('./pages/LinksPage').then((m) => ({ default: m.LinksPage })));
 const VLANsPage = lazy(() => import('./pages/VLANsPage').then((m) => ({ default: m.VLANsPage })));
 const RacksPage = lazy(() => import('./pages/RacksPage').then((m) => ({ default: m.RacksPage })));
@@ -58,30 +63,36 @@ export const App: React.FC = () => (
     <ToastProvider>
       <AuthProvider>
         <RequireAuth>
-          <BrowserRouter>
-            <Suspense fallback={<PageSkeleton />}>
-              <Routes>
-                <Route element={<Layout />}>
-                  <Route index element={<DashboardPage />} />
-                  <Route path="topology" element={<TopologyPage />} />
-                  <Route path="subnets" element={<SubnetsPage />} />
-                  <Route path="subnets/:id" element={<SubnetDetailPage />} />
-                  <Route path="grids" element={<IPGridsPage />} />
-                  <Route path="ips" element={<IPAddressesPage />} />
-                  <Route path="devices" element={<DevicesPage />} />
-                  <Route path="links" element={<LinksPage />} />
-                  <Route path="vlans" element={<VLANsPage />} />
-                  <Route path="racks" element={<RacksPage />} />
-                  <Route path="wireless" element={<WirelessPage />} />
-                  <Route path="vpns" element={<VPNsPage />} />
-                  <Route path="sites" element={<SitesPage />} />
-                  <Route path="users" element={<UsersPage />} />
-                  <Route path="settings" element={<SettingsPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Route>
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
+          <HardwareSettingsProvider>
+            <BrowserRouter>
+              <Suspense fallback={<PageSkeleton />}>
+                <Routes>
+                  <Route element={<Layout />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="topology" element={<TopologyPage />} />
+                    <Route path="subnets" element={<SubnetsPage />} />
+                    <Route path="subnets/:id" element={<SubnetDetailPage />} />
+                    <Route path="grids" element={<IPGridsPage />} />
+                    <Route path="ips" element={<IPAddressesPage />} />
+                    <Route path="devices" element={<DevicesPage />} />
+                    <Route path="hardware" element={<ActiveHardwarePage />} />
+                    <Route path="storage" element={<StorageDrivesPage />} />
+                    <Route path="purchases" element={<PurchaseHistoryPage />} />
+                    <Route path="wishlist" element={<WishlistPage />} />
+                    <Route path="links" element={<LinksPage />} />
+                    <Route path="vlans" element={<VLANsPage />} />
+                    <Route path="racks" element={<RacksPage />} />
+                    <Route path="wireless" element={<WirelessPage />} />
+                    <Route path="vpns" element={<VPNsPage />} />
+                    <Route path="sites" element={<SitesPage />} />
+                    <Route path="users" element={<UsersPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Route>
+                </Routes>
+              </Suspense>
+            </BrowserRouter>
+          </HardwareSettingsProvider>
         </RequireAuth>
       </AuthProvider>
     </ToastProvider>
