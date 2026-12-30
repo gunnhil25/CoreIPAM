@@ -130,6 +130,7 @@ class OptionItem(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     line_style: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class Device(Base):
@@ -155,6 +156,12 @@ class Device(Base):
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="Active", nullable=False)
+    hardware_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    os: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    hardware_tracked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    hardware_sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     site: Mapped[Site] = relationship("Site", back_populates="devices")
     rack: Mapped[Rack | None] = relationship("Rack", back_populates="devices")
@@ -168,6 +175,16 @@ class Device(Base):
         "IPAddress",
         back_populates="device",
         foreign_keys="IPAddress.device_id",
+    )
+    components: Mapped[list[DeviceComponent]] = relationship(
+        "DeviceComponent",
+        back_populates="device",
+        cascade="all, delete-orphan",
+        order_by="DeviceComponent.sort_order",
+    )
+    drives: Mapped[list[StorageDrive]] = relationship(
+        "StorageDrive",
+        back_populates="device",
     )
 
 
@@ -320,4 +337,183 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class DeviceComponent(Base):
+    __tablename__ = "device_components"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_spec: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    summary: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    device: Mapped[Device] = relationship("Device", back_populates="components")
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    item_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), default="Server / PC", nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    cost: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    sold_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    purchase_date: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    sold_date: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    vendor: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="Owned", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    linked_device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    linked_component_id: Mapped[int | None] = mapped_column(
+        ForeignKey("device_components.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    subitems: Mapped[list[TransactionSubitem]] = relationship(
+        "TransactionSubitem",
+        back_populates="transaction",
+        cascade="all, delete-orphan",
+        order_by="TransactionSubitem.sort_order",
+    )
+    linked_device: Mapped[Device | None] = relationship("Device", foreign_keys=[linked_device_id])
+    linked_component: Mapped[DeviceComponent | None] = relationship("DeviceComponent", foreign_keys=[linked_component_id])
+
+
+class TransactionSubitem(Base):
+    __tablename__ = "transaction_subitems"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), default="CPU", nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    sold_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sold_date: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    buyer_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="Owned", nullable=False)
+    linked_device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    linked_component_id: Mapped[int | None] = mapped_column(
+        ForeignKey("device_components.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    transaction: Mapped[Transaction] = relationship("Transaction", back_populates="subitems")
+    linked_device: Mapped[Device | None] = relationship("Device", foreign_keys=[linked_device_id])
+    linked_component: Mapped[DeviceComponent | None] = relationship("DeviceComponent", foreign_keys=[linked_component_id])
+
+
+class StorageDrive(Base):
+    __tablename__ = "storage_drives"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    model: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    drive_type: Mapped[str] = mapped_column(String(64), default="NVMe SSD", nullable=False)
+    interface: Mapped[str] = mapped_column(String(64), default="NVMe PCIe", nullable=False)
+    capacity_gb: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    capacity_label: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    serial_number: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    linked_transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    linked_subitem_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transaction_subitems.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="In Use", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    device: Mapped[Device | None] = relationship("Device", back_populates="drives")
+    linked_transaction: Mapped[Transaction | None] = relationship("Transaction", foreign_keys=[linked_transaction_id])
+    linked_subitem: Mapped[TransactionSubitem | None] = relationship("TransactionSubitem", foreign_keys=[linked_subitem_id])
+    smart_snapshots: Mapped[list[SmartSnapshot]] = relationship(
+        "SmartSnapshot",
+        back_populates="drive",
+        cascade="all, delete-orphan",
+        order_by="SmartSnapshot.recorded_at.desc()",
+    )
+
+
+class SmartSnapshot(Base):
+    __tablename__ = "smart_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    drive_id: Mapped[int] = mapped_column(
+        ForeignKey("storage_drives.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    health_status: Mapped[str] = mapped_column(String(32), default="UNKNOWN", nullable=False)
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    power_on_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    power_cycle_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    wear_level_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reallocated_sectors: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pending_sectors: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data_units_written_tb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    raw_format: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
+    raw_payload: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    parsed_attributes: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+
+    drive: Mapped[StorageDrive] = relationship("StorageDrive", back_populates="smart_snapshots")
+
+
+class WishlistItem(Base):
+    __tablename__ = "wishlist_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    role: Mapped[str] = mapped_column(String(64), default="Storage", nullable=False)
+    brand: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    model: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    estimated_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    priority: Mapped[str] = mapped_column(String(16), default="Medium", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="Researching", nullable=False)
+    url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    custom_fields: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class CustomFieldDef(Base):
+    __tablename__ = "custom_field_defs"
+    __table_args__ = (UniqueConstraint("entity_type", "field_name", name="uq_custom_field_defs_entity_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(16), default="text", nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), default="", nullable=False)
 
