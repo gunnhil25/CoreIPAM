@@ -227,3 +227,47 @@ def test_transactions_bundles_and_wishlist_api(client):
     assert purchased.json()["wishlist_item"]["status"] == "Purchased"
     assert purchased.json()["transaction"]["cost"] == 165.0
     assert purchased.json()["transaction"]["linked_device_id"] == dev["id"]
+
+
+def test_storage_drives_and_smart_import_api(client):
+    site = client.post("/api/v1/sites", json={"name": "Storage Lab"}).json()
+    dev = client.post("/api/v1/devices", json={"name": "truenas-01", "role": "nas", "site_id": site["id"]}).json()
+
+    drive = client.post("/api/v1/drives", json={
+        "name": "Boot NVMe",
+        "drive_type": "NVMe SSD",
+        "interface": "NVMe PCIe",
+        "capacity_gb": 500,
+        "device_id": dev["id"],
+    })
+    assert drive.status_code == 201
+    drive_id = drive.json()["id"]
+    assert drive.json()["capacity_label"] == "500 GB"
+    assert drive.json()["device_name"] == "truenas-01"
+
+    smart_json = json.dumps({
+        "model_name": "WD_BLACK SN770 1TB",
+        "serial_number": "SN770-ABC",
+        "user_capacity": {"bytes": 1000000000000},
+        "smart_status": {"passed": True},
+        "nvme_smart_health_information_log": {"temperature": 39, "power_on_hours": 850, "percentage_used": 2},
+    })
+    insp = client.post("/api/v1/drives/smart/inspect", json={"raw_payload": smart_json, "drive_id": drive_id})
+    assert insp.status_code == 200
+    assert insp.json()["count"] == 1
+
+    imp = client.post(f"/api/v1/drives/{drive_id}/smart", json={"raw_payload": smart_json, "auto_fill": True})
+    assert imp.status_code == 201
+    assert imp.json()["health_status"] == "PASSED"
+    snap_id = imp.json()["id"]
+
+    # Auto-fill updated drive model, serial, capacity
+    drives = client.get("/api/v1/drives").json()
+    d = next(x for x in drives if x["id"] == drive_id)
+    assert d["model"] == "WD_BLACK SN770 1TB"
+    assert d["serial_number"] == "SN770-ABC"
+    assert d["capacity_label"] == "1 TB"
+    assert d["latest_smart"]["temperature_c"] == 39
+
+    assert client.delete(f"/api/v1/drives/smart/{snap_id}").status_code == 204
+    assert client.delete(f"/api/v1/drives/{drive_id}").status_code == 204
