@@ -4,6 +4,7 @@ import {
   Download,
   FileSpreadsheet,
   KeyRound,
+  Plus,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -12,8 +13,33 @@ import {
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { BackupSnapshotMeta } from '../types';
+import { useHardwareSettings } from '../context/HardwareSettingsContext';
+import { BackupSnapshotMeta, FieldDefEntityType, OptionCategory } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { HardwareTrackerImportModal } from '../components/HardwareTrackerImportModal';
+
+const HW_OPTION_SCOPES: Array<{ category: OptionCategory; label: string }> = [
+  { category: 'hardware_type', label: 'Hardware Types' },
+  { category: 'device_status', label: 'Device Statuses' },
+  { category: 'component_category', label: 'Components' },
+  { category: 'drive_type', label: 'Drive Types' },
+  { category: 'drive_interface', label: 'Interfaces' },
+  { category: 'drive_status', label: 'Drive Statuses' },
+  { category: 'purchase_category', label: 'Purchase Cats' },
+  { category: 'purchase_status', label: 'Purchase Statuses' },
+  { category: 'wishlist_role', label: 'Wishlist Roles' },
+  { category: 'wishlist_status', label: 'Wishlist Statuses' },
+];
+
+const FIELD_ENTITIES: Array<{ value: FieldDefEntityType; label: string }> = [
+  { value: 'device', label: 'Devices' },
+  { value: 'component', label: 'Components' },
+  { value: 'drive', label: 'Drives' },
+  { value: 'transaction', label: 'Purchases' },
+  { value: 'wishlist', label: 'Wishlist' },
+];
+
+const TAG_PALETTE = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899', '#64748b'];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -27,6 +53,13 @@ function summarizeRestored(restored: Record<string, number>): string {
 export const SettingsPage: React.FC = () => {
   const { user, authEnabled } = useAuth();
   const toast = useToast();
+  const {
+    settings,
+    getOptionsForCategory,
+    getFieldDefsForEntity,
+    updateSettings,
+    refreshHardwareSettings,
+  } = useHardwareSettings();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -37,9 +70,18 @@ export const SettingsPage: React.FC = () => {
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [pendingDeleteSnap, setPendingDeleteSnap] = useState<string | null>(null);
   const [pendingImportPayload, setPendingImportPayload] = useState<{ name: string; parsed: unknown } | null>(null);
+  const [htImportOpen, setHtImportOpen] = useState(false);
+  const [optScope, setOptScope] = useState<OptionCategory>('wishlist_role');
+  const [newOptName, setNewOptName] = useState('');
+  const [newOptColor, setNewOptColor] = useState('#3b82f6');
+  const [fdEntity, setFdEntity] = useState<FieldDefEntityType>('device');
+  const [newFdName, setNewFdName] = useState('');
+  const [newFdType, setNewFdType] = useState<'text' | 'number' | 'url' | 'date'>('text');
+  const [newFdUnit, setNewFdUnit] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isAdmin = user?.role === 'admin';
+  const canEdit = user?.role === 'admin' || user?.role === 'editor';
 
   const loadSnapshots = async () => {
     if (!isAdmin) return;
@@ -96,7 +138,7 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const handleExportCsv = async (entity: 'ips' | 'devices' | 'subnets') => {
+  const handleExportCsv = async (entity: 'ips' | 'devices' | 'subnets' | 'drives' | 'transactions') => {
     setError('');
     setMessage('');
     setBusyAction(true);
@@ -337,7 +379,7 @@ export const SettingsPage: React.FC = () => {
         </div>
         <div className="pt-3 border-t flex flex-wrap items-center gap-2">
           <span className="text-[11px] text-[var(--fg-muted)] mr-1">Export CSV:</span>
-          {(['ips', 'devices', 'subnets'] as const).map((entity) => (
+          {(['ips', 'devices', 'subnets', 'drives', 'transactions'] as const).map((entity) => (
             <button
               key={entity}
               disabled={busyAction}
@@ -349,6 +391,233 @@ export const SettingsPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {canEdit && (
+        <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 text-xs card-elevated">
+          <div>
+            <h2 className="text-sm font-semibold">Hardware &amp; Ledger Preferences</h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Currency formatting across Purchase History &amp; Wishlist, plus table density.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Currency Symbol</span>
+              <input
+                maxLength={4}
+                value={settings.currency_symbol}
+                onChange={(e) => updateSettings({ currency_symbol: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-semibold"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[var(--fg-muted)]">Currency Code</span>
+              <input
+                maxLength={6}
+                value={settings.currency_code}
+                onChange={(e) => updateSettings({ currency_code: e.target.value.toUpperCase() })}
+                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] font-semibold"
+              />
+            </label>
+            <label className="flex items-center gap-2 pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.compact_tables === 'true'}
+                onChange={(e) => updateSettings({ compact_tables: String(e.target.checked) })}
+              />
+              <span>Compact hardware tables</span>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {canEdit && (
+        <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 text-xs card-elevated">
+          <div>
+            <h2 className="text-sm font-semibold">Custom Categories &amp; Tags</h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Add or remove colored dropdown options for hardware, drives, purchases, and wishlist.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {HW_OPTION_SCOPES.map((s) => (
+              <button
+                key={s.category}
+                type="button"
+                onClick={() => setOptScope(s.category)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                  optScope === s.category
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newOptName.trim()) return;
+              try {
+                await api.post('/options', { category: optScope, name: newOptName.trim(), color: newOptColor });
+                setNewOptName('');
+                await refreshHardwareSettings();
+                toast.success('Option added');
+              } catch (err: any) {
+                toast.error(err.message || 'Failed to add option');
+              }
+            }}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <input
+              value={newOptName}
+              onChange={(e) => setNewOptName(e.target.value)}
+              placeholder="New option (e.g. Zigbee Hub)..."
+              className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border bg-[var(--surface-2)]"
+            />
+            <div className="flex items-center gap-1">
+              {TAG_PALETTE.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setNewOptColor(c)}
+                  className={`w-5 h-5 rounded-full ${newOptColor === c ? 'ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--surface)]' : ''}`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+            <button type="submit" disabled={!newOptName.trim()} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-500 text-white font-medium disabled:opacity-40">
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+          </form>
+          <div className="flex flex-wrap gap-1.5">
+            {getOptionsForCategory(optScope).map((o) => (
+              <span key={o.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-[var(--surface-2)]/60">
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: o.color || '#6366f1' }} />
+                <span>{o.name}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.del(`/options/${o.id}`);
+                    await refreshHardwareSettings();
+                  }}
+                  className="text-[var(--fg-muted)] hover:text-rose-500"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {canEdit && (
+        <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 text-xs card-elevated">
+          <div>
+            <h2 className="text-sm font-semibold">Custom Field Templates</h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Define reusable custom variables (e.g. TDP, Warranty End) shown as 1-click chips inside forms.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {FIELD_ENTITIES.map((ent) => (
+              <button
+                key={ent.value}
+                type="button"
+                onClick={() => setFdEntity(ent.value)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                  fdEntity === ent.value
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {ent.label}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newFdName.trim()) return;
+              try {
+                await api.post('/field-defs', {
+                  entity_type: fdEntity,
+                  field_name: newFdName.trim(),
+                  field_type: newFdType,
+                  unit: newFdUnit.trim(),
+                });
+                setNewFdName('');
+                setNewFdUnit('');
+                await refreshHardwareSettings();
+                toast.success('Field template added');
+              } catch (err: any) {
+                toast.error(err.message || 'Failed to add template');
+              }
+            }}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+          >
+            <input
+              value={newFdName}
+              onChange={(e) => setNewFdName(e.target.value)}
+              placeholder="Field name (e.g. Idle Power)"
+              className="sm:col-span-2 px-3 py-1.5 rounded-lg border bg-[var(--surface-2)]"
+            />
+            <select value={newFdType} onChange={(e) => setNewFdType(e.target.value as typeof newFdType)} className="px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)]">
+              <option value="text">Text</option>
+              <option value="number">Number</option>
+              <option value="date">Date</option>
+              <option value="url">URL</option>
+            </select>
+            <div className="flex gap-1.5">
+              <input value={newFdUnit} onChange={(e) => setNewFdUnit(e.target.value)} placeholder="Unit (W)" className="w-full px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)]" />
+              <button type="submit" disabled={!newFdName.trim()} className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white font-medium disabled:opacity-40 shrink-0">Add</button>
+            </div>
+          </form>
+          <div className="space-y-1">
+            {getFieldDefsForEntity(fdEntity).length === 0 ? (
+              <p className="text-[var(--fg-muted)]">No templates for this section yet.</p>
+            ) : (
+              getFieldDefsForEntity(fdEntity).map((fd) => (
+                <div key={fd.id} className="flex items-center justify-between px-3 py-1.5 rounded-lg border bg-[var(--surface-2)]/40">
+                  <span>
+                    <strong>{fd.field_name}</strong>{' '}
+                    <span className="text-[var(--fg-muted)]">({fd.field_type}{fd.unit ? `, ${fd.unit}` : ''})</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.del(`/field-defs/${fd.id}`);
+                      await refreshHardwareSettings();
+                    }}
+                    className="text-[var(--fg-muted)] hover:text-rose-500"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="rounded-2xl border border-indigo-500/35 bg-indigo-500/5 p-5 space-y-3 card-elevated">
+          <div>
+            <h2 className="text-sm font-semibold">Import from Hardware Tracker</h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Migrate your <span className="font-mono">hardware-tracker</span> JSON backup with a 2-step reconciliation wizard that auto-matches existing devices (IP/name/role) and links unassigned purchases without creating duplicates.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHtImportOpen(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium"
+          >
+            <Upload className="w-3.5 h-3.5" /> Launch Import Wizard
+          </button>
+        </div>
+      )}
 
       {isAdmin ? (
         <>
@@ -489,6 +758,12 @@ export const SettingsPage: React.FC = () => {
         busy={busyAction}
         onConfirm={handleConfirmDeleteSnapshot}
         onClose={() => setPendingDeleteSnap(null)}
+      />
+
+      <HardwareTrackerImportModal
+        open={htImportOpen}
+        onClose={() => setHtImportOpen(false)}
+        onImported={loadSnapshots}
       />
     </div>
   );

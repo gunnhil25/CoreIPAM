@@ -1,12 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Activity,
   ArrowRight,
+  Bookmark,
   Cable,
+  Cpu,
+  Database,
   Globe,
   HardDrive,
   Hash,
   Layers,
+  Receipt,
   RefreshCw,
   Server,
   Shield,
@@ -16,13 +21,16 @@ import {
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useHardwareSettings } from '../context/HardwareSettingsContext';
 import { DashboardResponse } from '../types';
 import { Badge } from '../components/Badge';
 import { getContrastTextColor } from '../utils/color';
+import { formatCapacityGb } from '../utils/hardwareCopy';
 
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
+  const { formatCurrency, getOptionColor } = useHardwareSettings();
   const isAdmin = user?.role === 'admin';
 
   const [data, setData] = useState<DashboardResponse | null>(null);
@@ -240,6 +248,144 @@ export const DashboardPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {data.hardware_summary && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Hardware, Storage &amp; Asset Ledger</h2>
+            <div className="flex items-center gap-3 text-xs text-[var(--fg-muted)]">
+              <Link to="/hardware" className="hover:text-[var(--fg)]">Active Hardware</Link>
+              <Link to="/storage" className="hover:text-[var(--fg)]">Storage</Link>
+              <Link to="/purchases" className="hover:text-[var(--fg)]">Purchases</Link>
+              <Link to="/wishlist" className="hover:text-[var(--fg)]">Wishlist</Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Link to="/hardware" className="rounded-xl border bg-[var(--surface)] p-4 card-interactive">
+              <div className="flex items-center justify-between text-[var(--fg-muted)] text-xs">
+                <span>Tracked Builds</span>
+                <Cpu className="w-4 h-4 text-emerald-500" />
+              </div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {data.hardware_summary.active_devices}
+                <span className="text-xs font-normal text-[var(--fg-muted)] ml-1">
+                  / {data.hardware_summary.tracked_devices}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                {data.hardware_summary.total_components} components
+              </div>
+            </Link>
+
+            <Link to="/storage" className="rounded-xl border bg-[var(--surface)] p-4 card-interactive">
+              <div className="flex items-center justify-between text-[var(--fg-muted)] text-xs">
+                <span>Total Storage</span>
+                <Database className="w-4 h-4 text-violet-500" />
+              </div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {formatCapacityGb(data.hardware_summary.total_capacity_gb)}
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                {data.hardware_summary.total_drives} drives ({data.hardware_summary.drives_in_use} in use, {data.hardware_summary.drives_spare} spare)
+              </div>
+            </Link>
+
+            <Link to="/purchases" className="rounded-xl border bg-[var(--surface)] p-4 card-interactive">
+              <div className="flex items-center justify-between text-[var(--fg-muted)] text-xs">
+                <span>Net Hardware Spend</span>
+                <Receipt className="w-4 h-4 text-amber-500" />
+              </div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {formatCurrency(data.hardware_summary.net_cost)}
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                {formatCurrency(data.hardware_summary.total_spent)} spent · {formatCurrency(data.hardware_summary.total_sold)} sold
+              </div>
+            </Link>
+
+            <Link to="/wishlist" className="rounded-xl border bg-[var(--surface)] p-4 card-interactive">
+              <div className="flex items-center justify-between text-[var(--fg-muted)] text-xs">
+                <span>Wishlist Budget</span>
+                <Bookmark className="w-4 h-4 text-fuchsia-500" />
+              </div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {formatCurrency(data.hardware_summary.wishlist_active_budget)}
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                {data.hardware_summary.wishlist_count} items ({data.hardware_summary.wishlist_high_priority} high priority)
+              </div>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 rounded-2xl border bg-[var(--surface)] p-5 card-elevated space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Storage Capacity by Type</h3>
+                <span className="text-xs font-mono text-[var(--fg-muted)]">
+                  {formatCapacityGb(data.hardware_summary.total_capacity_gb)}
+                </span>
+              </div>
+              {data.hardware_summary.storage_by_type.length === 0 ? (
+                <p className="text-xs text-[var(--fg-muted)] py-4 text-center">No drives tracked yet.</p>
+              ) : (
+                <>
+                  <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[var(--surface-2)] gap-[2px]">
+                    {data.hardware_summary.storage_by_type.map((seg) => {
+                      const total = data.hardware_summary!.total_capacity_gb;
+                      const pct = total > 0 ? Math.max((seg.capacity_gb / total) * 100, 3) : 0;
+                      return (
+                        <div
+                          key={seg.drive_type}
+                          style={{ width: `${pct}%`, backgroundColor: getOptionColor('drive_type', seg.drive_type) }}
+                          title={`${seg.drive_type}: ${formatCapacityGb(seg.capacity_gb)}`}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                    {data.hardware_summary.storage_by_type.map((seg) => (
+                      <div key={seg.drive_type} className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          style={{ backgroundColor: getOptionColor('drive_type', seg.drive_type) }}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium truncate">{seg.drive_type}</div>
+                          <div className="text-[11px] text-[var(--fg-muted)] tabular-nums">
+                            {formatCapacityGb(seg.capacity_gb)} · {seg.count}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="rounded-2xl border bg-[var(--surface)] p-5 card-elevated space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">SMART Drive Health</h3>
+                <Activity className="w-4 h-4 text-[var(--fg-muted)]" />
+              </div>
+              {[
+                { label: 'Healthy (PASSED)', count: data.hardware_summary.health_counts.PASSED ?? 0, color: '#10b981' },
+                { label: 'Warning', count: data.hardware_summary.health_counts.WARNING ?? 0, color: '#f59e0b' },
+                { label: 'Failing', count: data.hardware_summary.health_counts.FAILED ?? 0, color: '#ef4444' },
+                { label: 'No SMART Data', count: data.hardware_summary.health_counts.UNKNOWN ?? 0, color: '#64748b' },
+              ].map((row) => (
+                <div key={row.label} className="flex items-center justify-between rounded-lg px-3 py-1.5 bg-[var(--surface-2)]/60 text-xs">
+                  <span className="inline-flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: row.color }} />
+                    {row.label}
+                  </span>
+                  <span className="font-semibold tabular-nums">{row.count}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
