@@ -310,3 +310,152 @@ def test_backup_csv_dashboard_and_search_include_hardware(client):
     assert restored.status_code == 200
     assert restored.json()["restored"]["storage_drives"] == 2
     assert restored.json()["restored"]["device_components"] == 3
+
+
+def test_hardware_tracker_reconciliation_importer(client):
+    # Set up existing CoreIPAM devices matching the user's real clash scenarios
+    site = client.post("/api/v1/sites", json={"name": "Home"}).json()
+    sub = client.post("/api/v1/subnets", json={"cidr": "10.0.0.0/24", "site_id": site["id"]}).json()
+
+    pn01 = client.post("/api/v1/devices", json={"name": "pn01", "role": "server", "site_id": site["id"]}).json()
+    opn = client.post("/api/v1/devices", json={"name": "opnsense", "role": "router", "site_id": site["id"]}).json()
+    ip_opn = client.post("/api/v1/ips", json={"ip_address": "10.0.0.1", "subnet_id": sub["id"], "device_id": opn["id"]}).json()
+    client.put(f"/api/v1/devices/{opn['id']}", json={"primary_ip_id": ip_opn["id"]})
+    wap01 = client.post("/api/v1/devices", json={"name": "WAP01", "role": "ap", "site_id": site["id"]}).json()
+
+    ht_payload = {
+        "version": 1,
+        "app_settings": [{"key": "currency_code", "value": "AUD"}],
+        "custom_options": [{"scope": "wishlist_role", "label": "Zigbee Hub", "color": "#FF6B00"}],
+        "custom_field_defs": [{"entity_type": "node", "field_name": "TDP", "field_type": "number", "unit": "W"}],
+        "nodes": [
+            {
+                "id": "uuid-pn01",
+                "name": "pn01",
+                "node_role": "Proxmox Host",
+                "node_type": "Server",
+                "status": "Active",
+                "ip_address": "10.0.0.10",
+                "os": "Proxmox VE 8.3",
+                "custom_fields": json.dumps([{"key": "TDP", "value": "65W"}]),
+            },
+            {
+                "id": "uuid-p330",
+                "name": "Lenovo P330 Tiny",
+                "node_role": "OPNsense Router",
+                "node_type": "Router / Firewall",
+                "status": "Active",
+                "ip_address": "10.0.0.1",
+                "os": "OPNsense 24.7",
+                "custom_fields": [],
+            },
+        ],
+        "node_components": [
+            {"id": "comp-1", "node_id": "uuid-pn01", "category": "CPU", "model_spec": "i5-8500", "summary": "6C/6T", "quantity": 1},
+            {"id": "comp-2", "node_id": "uuid-p330", "category": "NIC", "model_spec": "Intel I350-T4", "summary": "4x1GbE", "quantity": 1},
+        ],
+        "transactions": [
+            {
+                "id": "tx-p330",
+                "item_name": "Lenovo P330 Tiny",
+                "category": "Server / PC",
+                "cost": 420.0,
+                "status": "Owned",
+                "linked_node_id": "uuid-p330",
+                "linked_component_id": None,
+            },
+            {
+                "id": "tx-u7",
+                "item_name": "Ubiquiti U7 Lite",
+                "category": "Networking",
+                "cost": 185.0,
+                "status": "Owned",
+                "linked_node_id": None,
+                "linked_component_id": None,
+            },
+        ],
+        "transaction_subitems": [
+            {"id": "sub-1", "transaction_id": "tx-p330", "name": "Intel I350-T4", "category": "NIC", "linked_node_id": "uuid-p330", "linked_component_id": "comp-2"},
+        ],
+        "drives": [
+            {
+                "id": "drv-1",
+                "name": "PVE OS NVMe",
+                "model": "Samsung 980",
+                "drive_type": "NVMe SSD",
+                "interface": "NVMe PCIe",
+                "capacity_gb": 1000,
+                "serial_number": "HT-SN-001",
+                "assigned_node_id": "uuid-pn01",
+                "linked_transaction_id": None,
+                "status": "In Use",
+            }
+        ],
+        "smart_snapshots": [
+            {
+                "id": "snap-1",
+                "drive_id": "drv-1",
+                "recorded_at": "2026-12-01T12:00:00Z",
+                "health_status": "PASSED",
+                "temperature_c": 35,
+                "power_on_hours": 1200,
+                "raw_format": "smartctl-json",
+                "raw_payload": "{}",
+                "parsed_attributes": json.dumps([{"id": "temperature", "name": "Temp", "value": "35"}]),
+            }
+        ],
+        "wishlist_items": [
+            {"id": "wish-1", "name": "SLZB-06", "role": "Zigbee Hub", "brand": "SMLIGHT", "estimated_cost": 55.0, "priority": "High", "status": "Ready to Buy"}
+        ],
+    }
+
+    # Preview auto-matches all 3 scenarios
+    prev = client.post("/api/v1/backup/hardware-tracker/preview", json=ht_payload)
+    assert prev.status_code == 200
+    body = prev.json()
+    np_map = {n["ht_id"]: n for n in body["node_previews"]}
+    assert np_map["uuid-pn01"]["suggested_action"] == "merge"
+    assert np_map["uuid-pn01"]["suggested_device_id"] == pn01["id"]
+    assert np_map["uuid-p330"]["suggested_action"] == "merge"
+    assert np_map["uuid-p330"]["suggested_device_id"] == opn["id"]
+    assert np_map["uuid-p330"]["suggest_backfill_model"] is True
+
+    u7_prev = next(t for t in body["unlinked_tx_previews"] if t["ht_id"] == "tx-u7")
+    assert u7_prev["suggested_device_id"] == wap01["id"]
+
+    # Commit with model backfill & WAP01 link
+    commit = client.post("/api/v1/backup/hardware-tracker/commit", json={
+        "payload": ht_payload,
+        "node_mappings": [
+            {"ht_id": "uuid-pn01", "action": "merge", "target_device_id": pn01["id"], "backfill_model": False},
+            {"ht_id": "uuid-p330", "action": "merge", "target_device_id": opn["id"], "backfill_model": True},
+        ],
+        "unlinked_tx_links": [
+            {"ht_id": "tx-u7", "target_device_id": wap01["id"], "backfill_model": True},
+        ],
+    })
+    assert commit.status_code == 200
+    res = commit.json()
+    assert res["pre_import_snapshot"].startswith("coreipam-snapshot-")
+    assert res["imported"]["nodes_merged"] == 2
+    assert res["imported"]["components"] == 2
+    assert res["imported"]["transactions"] == 2
+    assert res["imported"]["subitems"] == 1
+    assert res["imported"]["drives"] == 1
+    assert res["imported"]["smart_snapshots"] == 1
+    assert res["imported"]["wishlist_items"] == 1
+
+    # Verify CoreIPAM names preserved & metadata enriched
+    devs = {d["id"]: d for d in client.get("/api/v1/devices").json()}
+    assert devs[opn["id"]]["name"] == "opnsense"
+    assert devs[opn["id"]]["model"] == "Lenovo P330 Tiny"
+    assert devs[opn["id"]]["primary_ip_address"] == "10.0.0.1"
+    assert devs[wap01["id"]]["model"] == "Ubiquiti U7 Lite"
+    assert devs[wap01["id"]]["total_linked_cost"] == 185.0
+    assert devs[pn01["id"]]["custom_fields"]["TDP"] == "65W"
+    assert len(devs) == 3  # zero duplicate devices created!
+
+    # Verify UUID -> int FK remapping on drives & SMART
+    drives = client.get("/api/v1/drives").json()
+    assert drives[0]["device_id"] == pn01["id"]
+    assert drives[0]["latest_smart"]["health_status"] == "PASSED"

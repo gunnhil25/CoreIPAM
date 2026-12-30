@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas import BackupPayload
+from app.schemas import BackupPayload, HTImportCommitRequest, HTImportCommitResponse, HTImportPreviewResponse
 from app.services.auth import get_current_user, require_admin
 from app.services.backup import (
     create_snapshot,
@@ -20,6 +20,7 @@ from app.services.backup import (
     read_snapshot,
     restore_snapshot,
 )
+from app.services.ht_importer import commit_hardware_tracker_import, preview_hardware_tracker_import
 from app.services.seed import seed_homelab_data
 
 router = APIRouter(tags=["backup"])
@@ -91,3 +92,21 @@ def api_delete_snapshot(filename: str) -> dict:
 def api_seed_homelab(db: Session = Depends(get_db)) -> dict:
     counts = seed_homelab_data(db)
     return {"status": "ok", "seeded": counts}
+
+
+@router.post(
+    "/backup/hardware-tracker/preview",
+    response_model=HTImportPreviewResponse,
+    dependencies=[Depends(require_admin)],
+)
+def api_ht_import_preview(payload: dict, db: Session = Depends(get_db)) -> HTImportPreviewResponse:
+    return preview_hardware_tracker_import(db, payload)
+
+
+@router.post(
+    "/backup/hardware-tracker/commit",
+    response_model=HTImportCommitResponse,
+    dependencies=[Depends(require_admin)],
+)
+def api_ht_import_commit(payload: HTImportCommitRequest, db: Session = Depends(get_db)) -> HTImportCommitResponse:
+    return commit_hardware_tracker_import(db, payload)
