@@ -7,6 +7,10 @@ import {
   Grid3X3,
   Hash,
   Server,
+  Cpu,
+  Database,
+  Receipt,
+  Bookmark,
   Cable,
   Layers,
   HardDrive,
@@ -26,21 +30,61 @@ import { useAuth } from '../context/AuthContext';
 import { Badge } from './Badge';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, adminOnly: false },
-  { to: '/topology', label: 'Topology', icon: Network, adminOnly: false },
-  { to: '/subnets', label: 'Subnets', icon: Globe, adminOnly: false },
-  { to: '/grids', label: 'IP Grids', icon: Grid3X3, adminOnly: false },
-  { to: '/ips', label: 'IP Addresses', icon: Hash, adminOnly: false },
-  { to: '/devices', label: 'Devices', icon: Server, adminOnly: false },
-  { to: '/links', label: 'Links', icon: Cable, adminOnly: false },
-  { to: '/vlans', label: 'VLANs', icon: Layers, adminOnly: false },
-  { to: '/racks', label: 'Racks', icon: HardDrive, adminOnly: false },
-  { to: '/wireless', label: 'Wireless', icon: Wifi, adminOnly: false },
-  { to: '/vpns', label: 'VPNs', icon: Shield, adminOnly: false },
-  { to: '/sites', label: 'Sites', icon: Building2, adminOnly: false },
-  { to: '/users', label: 'Users', icon: Users, adminOnly: true },
-  { to: '/settings', label: 'Settings', icon: Settings, adminOnly: false },
+interface NavGroup {
+  label: string;
+  items: Array<{
+    to: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    end?: boolean;
+    adminOnly?: boolean;
+  }>;
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Overview',
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/topology', label: 'Topology', icon: Network },
+    ],
+  },
+  {
+    label: 'Network & IPAM',
+    items: [
+      { to: '/subnets', label: 'Subnets', icon: Globe },
+      { to: '/grids', label: 'IP Grids', icon: Grid3X3 },
+      { to: '/ips', label: 'IP Addresses', icon: Hash },
+      { to: '/vlans', label: 'VLANs', icon: Layers },
+      { to: '/links', label: 'Links', icon: Cable },
+      { to: '/wireless', label: 'Wireless', icon: Wifi },
+      { to: '/vpns', label: 'VPNs', icon: Shield },
+    ],
+  },
+  {
+    label: 'Hardware & DCIM',
+    items: [
+      { to: '/devices', label: 'Devices', icon: Server },
+      { to: '/hardware', label: 'Active Hardware', icon: Cpu },
+      { to: '/storage', label: 'Storage & SMART', icon: Database },
+      { to: '/racks', label: 'Racks', icon: HardDrive },
+      { to: '/sites', label: 'Sites', icon: Building2 },
+    ],
+  },
+  {
+    label: 'Ledger & Planning',
+    items: [
+      { to: '/purchases', label: 'Purchase History', icon: Receipt },
+      { to: '/wishlist', label: 'Wishlist', icon: Bookmark },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { to: '/users', label: 'Users', icon: Users, adminOnly: true },
+      { to: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'coreipam_sidebar_collapsed';
@@ -111,7 +155,10 @@ export const Layout: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin');
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.adminOnly || user?.role === 'admin'),
+  })).filter((group) => group.items.length > 0);
 
   const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
     <div className="flex flex-col h-full overflow-hidden select-none">
@@ -151,57 +198,68 @@ export const Layout: React.FC = () => {
 
       {/* Navigation */}
       <nav
-        className="flex-1 overflow-y-auto overflow-x-hidden p-2.5 space-y-0.5"
+        className="flex-1 overflow-y-auto overflow-x-hidden p-2.5 space-y-3"
         onScroll={() => setHoveredTooltip(null)}
       >
-        {visibleNavItems.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            onClick={() => setMobileOpen(false)}
-            onMouseEnter={(e) => {
-              if (collapsed && !isMobile) {
-                const rect = e.currentTarget.getBoundingClientRect();
-                setHoveredTooltip({ label, top: rect.top + rect.height / 2 });
-              }
-            }}
-            onMouseLeave={() => {
-              if (collapsed && !isMobile) {
-                setHoveredTooltip(null);
-              }
-            }}
-            aria-label={collapsed ? label : undefined}
-            className={({ isActive }) =>
-              `group relative flex items-center rounded-lg text-[13px] font-medium transition-all duration-200 ${
-                collapsed ? 'px-0 py-2 justify-center' : 'px-3 py-2 gap-2.5'
-              } ${
-                isActive
-                  ? 'bg-indigo-500/15 text-[var(--accent-fg)]'
-                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)]'
-              }`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span
-                  className={`absolute left-0 top-1/2 -translate-y-1/2 w-[3px] rounded-r-full bg-indigo-500 transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive ? 'h-5 opacity-100 scale-y-100' : 'h-2 opacity-0 scale-y-50'
-                  }`}
-                />
-                <span className="w-5 h-5 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
-                  <Icon className="w-4 h-4 shrink-0" />
-                </span>
-                <span
-                  className={`sidebar-label overflow-hidden whitespace-nowrap ${
-                    collapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[150px] opacity-100 translate-x-0'
-                  }`}
-                >
-                  {label}
-                </span>
-              </>
-            )}
-          </NavLink>
+        {visibleNavGroups.map((group, groupIdx) => (
+          <div key={group.label} className="space-y-0.5">
+            {!collapsed ? (
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]/75">
+                {group.label}
+              </div>
+            ) : groupIdx > 0 ? (
+              <div className="mx-3 my-1.5 border-t border-[var(--border)]/60" />
+            ) : null}
+            {group.items.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                onClick={() => setMobileOpen(false)}
+                onMouseEnter={(e) => {
+                  if (collapsed && !isMobile) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setHoveredTooltip({ label, top: rect.top + rect.height / 2 });
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (collapsed && !isMobile) {
+                    setHoveredTooltip(null);
+                  }
+                }}
+                aria-label={collapsed ? label : undefined}
+                className={({ isActive }) =>
+                  `group relative flex items-center rounded-lg text-[13px] font-medium transition-all duration-200 ${
+                    collapsed ? 'px-0 py-2 justify-center' : 'px-3 py-1.5 gap-2.5'
+                  } ${
+                    isActive
+                      ? 'bg-indigo-500/15 text-[var(--accent-fg)]'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)]'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={`absolute left-0 top-1/2 -translate-y-1/2 w-[3px] rounded-r-full bg-indigo-500 transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isActive ? 'h-5 opacity-100 scale-y-100' : 'h-2 opacity-0 scale-y-50'
+                      }`}
+                    />
+                    <span className="w-5 h-5 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                      <Icon className="w-4 h-4 shrink-0" />
+                    </span>
+                    <span
+                      className={`sidebar-label overflow-hidden whitespace-nowrap ${
+                        collapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[150px] opacity-100 translate-x-0'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </div>
         ))}
       </nav>
 

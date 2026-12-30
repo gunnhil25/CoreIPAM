@@ -1,5 +1,7 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
+import { useHardwareSettings } from '../context/HardwareSettingsContext';
+import { FieldDefEntityType } from '../types';
 
 export interface CustomFieldEntry {
   key: string;
@@ -23,8 +25,14 @@ export function entriesToRecord(entries: CustomFieldEntry[]): Record<string, str
 export const CustomFieldsEditor: React.FC<{
   entries: CustomFieldEntry[];
   onChange: (next: CustomFieldEntry[]) => void;
-}> = ({ entries, onChange }) => {
-  const addRow = () => onChange([...entries, { key: '', value: '' }]);
+  entityType?: FieldDefEntityType;
+}> = ({ entries, onChange, entityType }) => {
+  const { getFieldDefsForEntity } = useHardwareSettings();
+  const templates = entityType ? getFieldDefsForEntity(entityType) : [];
+  const existingKeys = new Set(entries.map((e) => e.key.trim().toLowerCase()));
+  const unusedTemplates = templates.filter((t) => !existingKeys.has(t.field_name.trim().toLowerCase()));
+
+  const addRow = (key = '') => onChange([...entries, { key, value: '' }]);
   const updateRow = (idx: number, field: 'key' | 'value', val: string) =>
     onChange(entries.map((e, i) => (i === idx ? { ...e, [field]: val } : e)));
   const removeRow = (idx: number) => onChange(entries.filter((_, i) => i !== idx));
@@ -35,12 +43,28 @@ export const CustomFieldsEditor: React.FC<{
         <span className="text-[var(--fg-muted)] font-medium">Custom Fields ({entries.length})</span>
         <button
           type="button"
-          onClick={addRow}
+          onClick={() => addRow('')}
           className="inline-flex items-center gap-1 text-indigo-400 hover:underline text-[11px]"
         >
           <Plus className="w-3 h-3" /> Add Field
         </button>
       </div>
+      {unusedTemplates.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {unusedTemplates.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => addRow(tpl.field_name)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed bg-[var(--surface-2)] text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40"
+            >
+              <Plus className="w-2.5 h-2.5" />
+              {tpl.field_name}
+              {tpl.unit ? ` (${tpl.unit})` : ''}
+            </button>
+          ))}
+        </div>
+      )}
       {entries.length > 0 && (
         <div className="space-y-1.5">
           {entries.map((entry, idx) => (

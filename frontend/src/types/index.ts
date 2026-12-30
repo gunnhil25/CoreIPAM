@@ -118,7 +118,20 @@ export interface DeviceRoleOption {
   name: string;
 }
 
-export type OptionCategory = 'link_type' | 'wireless_security' | 'vpn_protocol';
+export type OptionCategory =
+  | 'link_type'
+  | 'wireless_security'
+  | 'vpn_protocol'
+  | 'hardware_type'
+  | 'device_status'
+  | 'component_category'
+  | 'drive_type'
+  | 'drive_interface'
+  | 'drive_status'
+  | 'purchase_category'
+  | 'purchase_status'
+  | 'wishlist_role'
+  | 'wishlist_status';
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'long-dash';
 
 export interface OptionItem {
@@ -127,6 +140,7 @@ export interface OptionItem {
   name: string;
   color?: string | null;
   line_style?: LineStyle | null;
+  sort_order?: number;
 }
 
 export interface Device {
@@ -147,12 +161,21 @@ export interface Device {
   color?: string | null;
   notes?: string | null;
   custom_fields?: CustomFields;
+  status?: string;
+  hardware_type?: string | null;
+  os?: string | null;
+  location?: string | null;
+  hardware_tracked?: boolean;
+  hardware_sort_order?: number;
   site_name?: string | null;
   rack_name?: string | null;
   primary_ip_address?: string | null;
   parent_device_name?: string | null;
   ip_count: number;
   child_count: number;
+  component_count?: number;
+  drive_count?: number;
+  total_linked_cost?: number;
 }
 
 export type HandlePosition = 'top' | 'right' | 'bottom' | 'left';
@@ -225,6 +248,33 @@ export interface AuditLog {
   created_at: string;
 }
 
+export interface StorageBreakdownItem {
+  drive_type: string;
+  count: number;
+  capacity_gb: number;
+}
+
+export interface DashboardHardwareSummary {
+  tracked_devices: number;
+  active_devices: number;
+  total_components: number;
+  total_drives: number;
+  total_capacity_gb: number;
+  drives_in_use: number;
+  drives_spare: number;
+  storage_by_type: StorageBreakdownItem[];
+  health_counts: Record<string, number>;
+  total_transactions: number;
+  total_spent: number;
+  total_sold: number;
+  net_cost: number;
+  wishlist_count: number;
+  wishlist_active_budget: number;
+  wishlist_high_priority: number;
+  currency_symbol: string;
+  currency_code: string;
+}
+
 export interface DashboardResponse {
   total_sites: number;
   total_racks: number;
@@ -237,6 +287,7 @@ export interface DashboardResponse {
   total_vpns: number;
   subnets: Subnet[];
   recent_changes: AuditLog[];
+  hardware_summary?: DashboardHardwareSummary;
 }
 
 export interface SearchResultItem {
@@ -337,6 +388,336 @@ export interface BackupSnapshotMeta {
   device_count: number;
   ip_count: number;
   subnet_count: number;
+}
+
+export interface LinkedDriveRef {
+  id: number;
+  name: string;
+}
+
+export interface LinkedTxSummary {
+  id: number;
+  item_name: string;
+  cost: number;
+  quantity: number;
+  sold_price?: number | null;
+  purchase_date: string;
+  vendor: string;
+  status: string;
+  linked_device_id?: number | null;
+  linked_component_id?: number | null;
+}
+
+export interface LinkedSubitemSummary {
+  id: number;
+  transaction_id: number;
+  name: string;
+  category: string;
+  quantity: number;
+  status: string;
+  linked_device_id?: number | null;
+  linked_component_id?: number | null;
+  bundle_name: string;
+  bundle_cost: number;
+  purchase_date: string;
+  vendor: string;
+}
+
+export interface DeviceComponent {
+  id: number;
+  device_id: number;
+  category: string;
+  model_spec: string;
+  summary: string;
+  quantity: number;
+  custom_fields: CustomFields;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  linked_transactions: LinkedTxSummary[];
+  linked_subitems: LinkedSubitemSummary[];
+}
+
+export interface SmartAttribute {
+  id: string;
+  name: string;
+  value: string;
+  raw?: string | null;
+}
+
+export interface SmartSnapshot {
+  id: number;
+  drive_id: number;
+  recorded_at: string;
+  health_status: 'PASSED' | 'WARNING' | 'FAILED' | 'UNKNOWN' | string;
+  temperature_c?: number | null;
+  power_on_hours?: number | null;
+  power_cycle_count?: number | null;
+  wear_level_pct?: number | null;
+  reallocated_sectors?: number | null;
+  pending_sectors?: number | null;
+  data_units_written_tb?: number | null;
+  raw_format: string;
+  raw_payload: string;
+  parsed_attributes: SmartAttribute[];
+}
+
+export interface SmartInspectCandidate {
+  index: number;
+  model?: string | null;
+  serial_number?: string | null;
+  capacity_gb?: number | null;
+  health_status: string;
+  temperature_c?: number | null;
+  power_on_hours?: number | null;
+  raw_format: string;
+}
+
+export interface SmartInspectResult {
+  count: number;
+  recommended_index: number;
+  candidates: SmartInspectCandidate[];
+}
+
+export interface StorageDrive {
+  id: number;
+  name: string;
+  model: string;
+  drive_type: string;
+  interface: string;
+  capacity_gb: number;
+  capacity_label: string;
+  serial_number: string;
+  device_id?: number | null;
+  linked_transaction_id?: number | null;
+  linked_subitem_id?: number | null;
+  status: string;
+  description: string;
+  custom_fields: CustomFields;
+  created_at: string;
+  updated_at: string;
+  device_name?: string | null;
+  linked_transaction_name?: string | null;
+  linked_transaction_cost?: number | null;
+  linked_transaction_date?: string | null;
+  linked_subitem_name?: string | null;
+  latest_smart?: SmartSnapshot | null;
+}
+
+export interface StorageDriveSummary {
+  id: number;
+  name: string;
+  model: string;
+  drive_type: string;
+  capacity_gb: number;
+  capacity_label: string;
+  status: string;
+  latest_health: string;
+  latest_temp_c?: number | null;
+}
+
+export interface HardwareDevice extends Device {
+  components: DeviceComponent[];
+  assigned_drives: StorageDriveSummary[];
+  linked_transactions: LinkedTxSummary[];
+  linked_subitems: LinkedSubitemSummary[];
+}
+
+export interface TransactionSubitem {
+  id: number;
+  transaction_id: number;
+  name: string;
+  category: string;
+  quantity: number;
+  sold_price?: number | null;
+  sold_date: string;
+  buyer_notes: string;
+  status: string;
+  linked_device_id?: number | null;
+  linked_component_id?: number | null;
+  linked_device_name?: string | null;
+  linked_component_category?: string | null;
+  linked_component_spec?: string | null;
+  linked_drives: LinkedDriveRef[];
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Transaction {
+  id: number;
+  item_name: string;
+  category: string;
+  quantity: number;
+  cost: number;
+  sold_price?: number | null;
+  purchase_date: string;
+  sold_date: string;
+  vendor: string;
+  status: string;
+  description: string;
+  linked_device_id?: number | null;
+  linked_component_id?: number | null;
+  linked_device_name?: string | null;
+  linked_component_category?: string | null;
+  linked_component_spec?: string | null;
+  custom_fields: CustomFields;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  linked_drives: LinkedDriveRef[];
+  subitems: TransactionSubitem[];
+  subitems_sold_total: number;
+  effective_sold_price?: number | null;
+}
+
+export interface WishlistItem {
+  id: number;
+  name: string;
+  role: string;
+  brand: string;
+  model: string;
+  estimated_cost?: number | null;
+  priority: 'High' | 'Medium' | 'Low';
+  status: string;
+  url: string;
+  description: string;
+  custom_fields: CustomFields;
+  created_at: string;
+  updated_at: string;
+}
+
+export type FieldDefEntityType = 'device' | 'component' | 'transaction' | 'drive' | 'wishlist';
+
+export interface CustomFieldDef {
+  id: number;
+  entity_type: FieldDefEntityType;
+  field_name: string;
+  field_type: 'text' | 'number' | 'url' | 'date';
+  unit: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface AppSettings {
+  currency_symbol: string;
+  currency_code: string;
+  compact_tables: string;
+  [key: string]: string;
+}
+
+export interface HTNodeMatchCandidate {
+  device_id: number;
+  name: string;
+  role: string;
+  primary_ip?: string | null;
+  model?: string | null;
+  score: number;
+  reason: string;
+}
+
+export interface HTNodePreview {
+  ht_id: string;
+  name: string;
+  node_role: string;
+  node_type: string;
+  status: string;
+  ip_address: string;
+  os: string;
+  location: string;
+  component_count: number;
+  drive_count: number;
+  linked_tx_count: number;
+  confidence: 'high' | 'medium' | 'low' | 'none';
+  suggested_action: 'merge' | 'create' | 'skip';
+  suggested_device_id?: number | null;
+  suggest_backfill_model: boolean;
+  match_reason: string;
+  candidates: HTNodeMatchCandidate[];
+}
+
+export interface HTUnlinkedTxPreview {
+  ht_id: string;
+  item_name: string;
+  category: string;
+  cost: number;
+  purchase_date: string;
+  vendor: string;
+  status: string;
+  suggested_device_id?: number | null;
+  suggested_device_name?: string | null;
+  confidence: 'high' | 'medium' | 'low' | 'none';
+  match_reason: string;
+  is_duplicate: boolean;
+}
+
+export interface HTUnlinkedDrivePreview {
+  ht_id: string;
+  name: string;
+  model: string;
+  drive_type: string;
+  capacity_label: string;
+  serial_number: string;
+  status: string;
+  suggested_device_id?: number | null;
+  suggested_device_name?: string | null;
+  confidence: 'high' | 'medium' | 'low' | 'none';
+  match_reason: string;
+  is_duplicate: boolean;
+}
+
+export interface HTCoreDeviceOption {
+  id: number;
+  name: string;
+  role: string;
+  site_id: number;
+  site_name?: string | null;
+  primary_ip?: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
+}
+
+export interface HTImportPreviewResponse {
+  counts: Record<string, number>;
+  node_previews: HTNodePreview[];
+  unlinked_tx_previews: HTUnlinkedTxPreview[];
+  unlinked_drive_previews: HTUnlinkedDrivePreview[];
+  duplicate_wishlist_ids: string[];
+  physical_devices: HTCoreDeviceOption[];
+  default_site_id?: number | null;
+}
+
+export interface HTNodeMappingDecision {
+  ht_id: string;
+  action: 'merge' | 'create' | 'skip';
+  target_device_id?: number | null;
+  site_id?: number | null;
+  role?: string | null;
+  backfill_model: boolean;
+}
+
+export interface HTDeviceLinkDecision {
+  ht_id: string;
+  target_device_id?: number | null;
+  backfill_model: boolean;
+  skip: boolean;
+}
+
+export interface HTImportCommitRequest {
+  payload: Record<string, any>;
+  node_mappings: HTNodeMappingDecision[];
+  unlinked_tx_links: HTDeviceLinkDecision[];
+  unlinked_drive_links: HTDeviceLinkDecision[];
+  skip_duplicate_wishlist_ids: string[];
+  import_options: boolean;
+  import_field_defs: boolean;
+  import_settings: boolean;
+}
+
+export interface HTImportCommitResponse {
+  status: string;
+  pre_import_snapshot: string;
+  imported: Record<string, number>;
 }
 
 
