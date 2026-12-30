@@ -9,8 +9,12 @@ A sleek, lightweight, self-hosted **IPAM & Network Topology** web application bu
 - **Interactive Color-Coded Subnet IP Grid** with quick-allocate modal and `/24` pagination for larger subnets.
 - **Interactive Rack Elevation View** scaled by device U-height with U-slot overlap validation.
 - **Auto-Generated Topology (`@xyflow/react` + `elkjs`)** with Physical (L1/L2) vs. Logical (VLAN/Hypervisor-to-VM) views, saved drag-and-drop layouts, and PNG/SVG export.
-- **Global Search (`Ctrl+K` / `Cmd+K`)** across IPs, MACs, hostnames, devices, VLANs, subnets, sites, SSIDs, and VPNs.
-- **JSON Backup & Restore** plus a one-click **Load Sample Homelab Data** button (admin only).
+- **Global Search (`Ctrl+K` / `Cmd+K`)** across IPs, MACs, hostnames, devices, components, storage drives, purchases, wishlist items, VLANs, subnets, sites, SSIDs, and VPNs.
+- **Active Hardware Specs (`/hardware`)** linked directly to physical CoreIPAM devices (CPU, RAM, NIC, PSU, GPU components with inline quick-add, reordering, copy-specs, and linked purchase costs).
+- **Storage Drives & SMART Inspector (`/storage`)** with `smartctl -a -j` (NVMe & ATA), `smartctl -a` text, and multi-drive `CrystalDiskInfo` report parsing, health/temp/POH tracking, and metadata auto-fill.
+- **Purchase & Sold Ledger (`/purchases`)** with sortable history, bundle subitems, spare tracking, drag-to-reorder, 1-click drive creation, and direct device/component links.
+- **Upgrade Wishlist (`/wishlist`)** with role/priority filters, budget KPIs, and 1-click **Mark Purchased** conversion into Purchase History.
+- **JSON Backup & Restore**, CSV exports (`ips`, `devices`, `subnets`, `drives`, `transactions`), **Hardware Tracker Import Wizard** (non-destructive 2-step reconciliation that merges existing devices by IP/name/role and links unassigned purchases), and a one-click **Load Sample Homelab Data** button (admin only).
 
 ## One-Command Docker Deployment
 ```bash

@@ -25,9 +25,10 @@ CoreIPAM/
 │   │   ├── models.py                # ORM models
 │   │   ├── schemas.py               # Pydantic v2 request/response schemas
 │   │   ├── main.py                  # FastAPI app, /api/v1/* routers, static SPA fallback
-│   │   ├── services/                # audit, auth, backup, ipam, seed, topology
-│   │   └── routers/                 # auth, backup, dashboard, devices, health, ips, links,
-│   │                                # racks, search, sites, subnets, topology, users, vlans, vpns, wireless
+│   │   ├── services/                # audit, auth, backup, ht_importer, ipam, seed, smart_parser, topology
+│   │   └── routers/                 # auth, backup, dashboard, devices, drives, hardware, health, ips, links,
+│   │                                # options, racks, search, settings_prefs, sites, subnets, topology,
+│   │                                # transactions, users, vlans, vpns, wireless, wishlist
 │   ├── tests/
 │   │   ├── conftest.py              # anon_client + authenticated admin client (Alembic-migrated tmp DB)
 │   │   └── test_api.py              # 7 passing tests covering CRUD, validation, RBAC, URLs, backups/snapshots
@@ -35,11 +36,12 @@ CoreIPAM/
 ├── frontend/
 │   └── src/
 │       ├── api/client.ts            # fetch wrapper with Bearer token, 401 listener, api.download()
-│       ├── context/                 # AuthContext, ThemeContext (dark-first)
-│       ├── components/              # Layout, GlobalSearchModal, Modal, SlideDrawer, Badge, EmptyState
+│       ├── context/                 # AuthContext, HardwareSettingsContext, ThemeContext (dark-first), ToastContext
+│       ├── components/              # Layout, GlobalSearchModal, HardwareTrackerImportModal, Modal, SlideDrawer, Badge, EmptyState
 │       ├── pages/                   # Dashboard, Topology (@xyflow/react + elkjs), Subnets, SubnetDetail,
-│       │                            # IPAddresses, Devices, Links, VLANs, Racks, Wireless, VPNs, Sites,
-│       │                            # Users (admin), Settings (password/JSON/CSV/snapshots), Login
+│       │                            # IPAddresses, Devices, ActiveHardware, StorageDrives, PurchaseHistory, Wishlist,
+│       │                            # Links, VLANs, Racks, Wireless, VPNs, Sites, Users (admin),
+│       │                            # Settings (password/JSON/CSV/snapshots/HT import), Login
 │       └── types/index.ts
 ├── Dockerfile                       # Multi-stage node:22-alpine -> python:3.12-slim
 ├── docker-compose.yml               # ghcr.io/gunnhil25/coreipam:latest, ./data:/data, port 8080
@@ -107,9 +109,19 @@ npm.cmd run dev
 ---
 
 ## Current Verification Status
-- `alembic upgrade head`: at current head
-- `pytest -v`: **16/16 passed**
-- `npx.cmd tsc --noEmit` & `npm.cmd run build`: **0 errors** (code-split: `38 KB` entry chunk, `~102 KB` initial gzip; `elkjs` / `@xyflow/react` / `html-to-image` lazy-loaded)
+- `alembic upgrade head`: at `0013_hardware_tracker_merge`
+- `pytest -v`: **25/25 passed** (16 core IPAM/topology/auth + 9 hardware/SMART/ledger/wishlist/importer tests)
+- `npx.cmd tsc --noEmit` & `npm.cmd run build`: **0 errors** (all new routes lazy-loaded and code-split)
+
+---
+
+## Recent Session Completed (2026-12-31)
+- **Full `hardware-tracker` Merge into CoreIPAM (14 atomic commits):**
+  - Alembic migration `0013_hardware_tracker_merge.py` extending `devices` (`status`, `hardware_type`, `os`, `location`, `hardware_tracked`, `hardware_sort_order`) and `option_items` (`sort_order` + 10 seeded categories), and adding `device_components`, `transactions`, `transaction_subitems`, `storage_drives`, `smart_snapshots`, `wishlist_items`, `custom_field_defs`, and `app_settings`.
+  - Ported `smartctl -a -j` (NVMe + ATA), `smartctl -a` text, and multi-drive `CrystalDiskInfo` parser into `app/services/smart_parser.py`.
+  - Added routers: `hardware.py`, `drives.py`, `transactions.py`, `wishlist.py`, and `settings_prefs.py`; extended `devices.py`, `options.py`, `dashboard.py`, `search.py`, `backup.py`, `seed.py`, and `services/backup.py` (including `drives` and `transactions` CSV exports).
+  - Built non-destructive 2-step Hardware Tracker importer (`app/services/ht_importer.py` + `POST /api/v1/backup/hardware-tracker/{preview,commit}`) that takes an automatic pre-import snapshot, auto-matches existing CoreIPAM devices (IP → name/hostname → role/token), supports model backfill, and lets admins link unassigned `"Owned"` purchases (e.g., `Ubiquiti U7 Lite → WAP01`) while remapping all UUID FKs atomically.
+  - Added grouped collapsible sidebar (`Overview`, `Network & IPAM`, `Hardware & DCIM`, `Ledger & Planning`, `System`), `HardwareSettingsContext`, `ActiveHardwarePage`, `StorageDrivesPage`, `PurchaseHistoryPage`, `WishlistPage`, `HardwareTrackerImportModal`, Dashboard Hardware/Storage/SMART/Spend/Wishlist widgets, and Settings preferences/category/template managers.
 
 ---
 
