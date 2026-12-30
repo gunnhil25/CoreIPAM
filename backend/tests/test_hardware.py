@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+
+from app.services.smart_parser import (
+    parse_smart_data,
+    parse_smart_data_candidates,
+    select_best_smart_candidate,
+)
+
+
+def test_smart_parser_nvme_json():
+    payload = json.dumps({
+        "model_name": "Samsung SSD 980 PRO 1TB",
+        "serial_number": "S5GXNX0R123456",
+        "user_capacity": {"bytes": 1000204886016},
+        "smart_status": {"passed": True},
+        "temperature": {"current": 37},
+        "power_on_time": {"hours": 4120},
+        "power_cycle_count": 52,
+        "nvme_smart_health_information_log": {
+            "critical_warning": 0,
+            "temperature": 37,
+            "available_spare": 100,
+            "percentage_used": 6,
+            "power_on_hours": 4120,
+            "power_cycles": 52,
+            "media_errors": 0,
+            "data_units_written": 42000000,
+        },
+    })
+    res = parse_smart_data(payload)
+    assert res.raw_format == "smartctl-json"
+    assert res.health_status == "PASSED"
+    assert res.model == "Samsung SSD 980 PRO 1TB"
+    assert res.serial_number == "S5GXNX0R123456"
+    assert res.temperature_c == 37
+    assert res.power_on_hours == 4120
+    assert res.wear_level_pct == 6
+    assert res.data_units_written_tb == 21.5
+
+
+def test_smart_parser_ata_warning():
+    payload = json.dumps({
+        "model_name": "ST8000VN004-2M2101",
+        "serial_number": "WSD12345",
+        "smart_status": {"passed": True},
+        "ata_smart_attributes": {
+            "table": [
+                {"id": 5, "name": "Reallocated_Sector_Ct", "value": 99, "worst": 99, "thresh": 10, "raw": {"value": 4, "string": "4"}},
+                {"id": 9, "name": "Power_On_Hours", "value": 85, "worst": 85, "thresh": 0, "raw": {"value": 12345, "string": "12345"}},
+                {"id": 194, "name": "Temperature_Celsius", "value": 34, "worst": 48, "thresh": 0, "raw": {"value": 34, "string": "34"}},
+            ]
+        },
+    })
+    res = parse_smart_data(payload)
+    assert res.health_status == "WARNING"
+    assert res.reallocated_sectors == 4
+    assert res.power_on_hours == 12345
+    assert res.temperature_c == 34
+
+
+def test_smart_parser_smartctl_text():
+    raw = """smartctl 7.4
+Device Model:     Crucial MX500
+Serial Number:    2109E4ABC123
+User Capacity:    1,000,204,886,016 bytes [1.00 TB]
+SMART overall-health self-assessment test result: PASSED
+  5 Reallocated_Sector_Ct   0x0032   100   100   000    Old_age   Always       -       0
+  9 Power_On_Hours          0x0032   098   098   000    Old_age   Always       -       1500
+194 Temperature_Celsius     0x0022   065   055   000    Old_age   Always       -       35
+"""
+    res = parse_smart_data(raw)
+    assert res.raw_format == "smartctl-text"
+    assert res.health_status == "PASSED"
+    assert res.model == "Crucial MX500"
+    assert res.capacity_gb == 1000.0
+    assert res.temperature_c == 35
+    assert res.power_on_hours == 1500
+
+
+def test_smart_parser_crystaldiskinfo_multi_drive():
+    raw = """----------------------------------------------------------------------------
+CrystalDiskInfo 9.2.3
+----------------------------------------------------------------------------
+ (01) Samsung SSD 970 EVO 500GB
+----------------------------------------------------------------------------
+           Model : Samsung SSD 970 EVO 500GB
+   Serial Number : S466NX0K111111
+       Disk Size : 500.1 GB
+   Health Status : Good (97 %)
+     Temperature : 38 C
+  Power On Hours : 8200 hours
+  Power On Count : 410 count
+----------------------------------------------------------------------------
+ (02) WDC WD40EFZX-68AWUN0
+----------------------------------------------------------------------------
+           Model : WDC WD40EFZX-68AWUN0
+   Serial Number : WD-WX1234567890
+       Disk Size : 4000.7 GB
+   Health Status : Caution
+     Temperature : 31 C
+  Power On Hours : 14000 hours
+  Power On Count : 95 count
+05 100 100 __0 000000000002 Reallocated Sectors Count
+"""
+    candidates = parse_smart_data_candidates(raw)
+    assert len(candidates) == 2
+    selected, idx = select_best_smart_candidate(candidates, serial_number="WD-WX1234567890")
+    assert idx == 1
+    assert selected.health_status == "WARNING"
+    assert selected.reallocated_sectors == 2
+    assert selected.capacity_gb == 4000.7
