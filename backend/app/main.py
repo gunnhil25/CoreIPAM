@@ -30,10 +30,12 @@ from app.routers import (
     sites,
     subnets,
     topology,
+    transactions,
     users,
     vlans,
     vpns,
     wireless,
+    wishlist,
 )
 from app.services.audit import prune_audit_logs
 
@@ -102,6 +104,8 @@ for r in (
     settings_prefs.router,
     wireless.router,
     vpns.router,
+    transactions.router,
+    wishlist.router,
     topology.router,
     backup.router,
 ):

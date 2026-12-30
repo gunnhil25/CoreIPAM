@@ -167,3 +167,63 @@ def test_hardware_components_and_settings_api(client):
     fd_id = fd.json()["id"]
     assert any(d["id"] == fd_id for d in client.get("/api/v1/field-defs?entity_type=device").json())
     assert client.delete(f"/api/v1/field-defs/{fd_id}").status_code == 204
+
+
+def test_transactions_bundles_and_wishlist_api(client):
+    site = client.post("/api/v1/sites", json={"name": "Ledger Lab"}).json()
+    dev = client.post("/api/v1/devices", json={"name": "pn01", "role": "server", "site_id": site["id"]}).json()
+    comp = client.post(f"/api/v1/devices/{dev['id']}/components", json={
+        "category": "RAM",
+        "model_spec": "SK Hynix 16GB DDR4",
+        "summary": "16GB",
+    }).json()
+
+    # Create bundle transaction with 2 subitems
+    tx = client.post("/api/v1/transactions", json={
+        "item_name": "HP EliteDesk 800 G4 Bundle",
+        "category": "Server / PC",
+        "quantity": 1,
+        "cost": 350.0,
+        "vendor": "eBay",
+        "purchase_date": "2026-01-10",
+        "linked_device_id": dev["id"],
+        "subitems": [
+            {"name": "16GB DDR4 Stick", "category": "RAM", "linked_device_id": dev["id"], "linked_component_id": comp["id"]},
+            {"name": "Stock 256GB SSD", "category": "Storage (OS)", "sold_price": 30.0, "status": "Sold"},
+        ],
+    })
+    assert tx.status_code == 201
+    tx_body = tx.json()
+    assert tx_body["subitems_sold_total"] == 30.0
+    assert tx_body["effective_sold_price"] == 30.0
+    assert len(tx_body["subitems"]) == 2
+
+    # Reorder & update subitem
+    sub_id = tx_body["subitems"][1]["id"]
+    upd_sub = client.put(f"/api/v1/transactions/subitems/{sub_id}", json={"sold_price": 40.0})
+    assert upd_sub.status_code == 200
+    tx_after = client.get("/api/v1/transactions").json()[0]
+    assert tx_after["effective_sold_price"] == 40.0
+
+    # Wishlist -> Mark Purchased converts cleanly to Transaction
+    wish = client.post("/api/v1/wishlist", json={
+        "name": "U7 Lite",
+        "role": "AP",
+        "brand": "Ubiquiti",
+        "estimated_cost": 180.0,
+        "priority": "High",
+        "url": "store.ui.com/u7-lite",
+    })
+    assert wish.status_code == 201
+    wish_id = wish.json()["id"]
+    assert wish.json()["url"] == "http://store.ui.com/u7-lite"
+
+    purchased = client.post(f"/api/v1/wishlist/{wish_id}/purchase", json={
+        "actual_cost": 165.0,
+        "vendor": "Ubiquiti Store",
+        "linked_device_id": dev["id"],
+    })
+    assert purchased.status_code == 201
+    assert purchased.json()["wishlist_item"]["status"] == "Purchased"
+    assert purchased.json()["transaction"]["cost"] == 165.0
+    assert purchased.json()["transaction"]["linked_device_id"] == dev["id"]
