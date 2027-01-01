@@ -19,6 +19,9 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
+    override_url = config.get_main_option("coreipam.db_url")
+    if override_url:
+        return override_url
     db_path = Path(settings.db_path).resolve()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{db_path.as_posix()}"

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 SubnetStatus = Literal["active", "reserved", "planned"]
@@ -662,17 +662,31 @@ class BackupPayload(BaseModel):
 
 
 # --- Auth & Users ---
-UserRole = Literal["admin", "editor", "viewer"]
+UserRole = Literal["admin", "user"]
 
 
 class AuthStatusResponse(BaseModel):
     auth_enabled: bool
     needs_setup: bool
+    allow_registration: bool = False
 
 
 class SetupRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=8, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
+    full_name: str | None = Field(default=None, max_length=120)
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
+    full_name: str | None = Field(default=None, max_length=120)
+    seed_mode: Literal["clean", "demo"] = "clean"
+
+
+class ProfileUpdateRequest(BaseModel):
     email: str | None = Field(default=None, max_length=255)
     full_name: str | None = Field(default=None, max_length=120)
 
@@ -687,13 +701,27 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=200)
 
 
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=8, max_length=200)
+
+
+class WorkspaceResetRequest(BaseModel):
+    mode: Literal["clean", "demo"] = "clean"
+    create_pre_snapshot: bool = True
+
+
+class RegistrationSettingsPayload(BaseModel):
+    allow_registration: bool
+
+
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     password: str = Field(..., min_length=8, max_length=200)
     email: str | None = Field(default=None, max_length=255)
     full_name: str | None = Field(default=None, max_length=120)
-    role: UserRole = "viewer"
+    role: UserRole = "user"
     is_active: bool = True
+    seed_mode: Literal["clean", "demo"] = "clean"
 
 
 class UserUpdate(BaseModel):
@@ -712,9 +740,15 @@ class UserRead(BaseModel):
     full_name: str | None = None
     role: UserRole
     is_active: bool
+    workspace_key: str = ""
     last_login_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _normalize_role(cls, value: Any) -> str:
+        return "admin" if value == "admin" else "user"
 
 
 class TokenResponse(BaseModel):

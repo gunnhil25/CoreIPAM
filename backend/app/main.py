@@ -12,8 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
-from app.database import SessionLocal
-from app.migrations import run_migrations
+from app.database import dispose_all_engines, open_auth_session
+from app.migrations import run_all_migrations
 from app.routers import (
     auth,
     backup,
@@ -44,17 +44,20 @@ from app.services.audit import prune_audit_logs
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        run_migrations()
+        run_all_migrations()
     except Exception:
         logging.getLogger("uvicorn.error").exception("CoreIPAM startup migration failed")
         raise
-    with SessionLocal() as db:
+    with open_auth_session() as db:
         try:
             if prune_audit_logs(db) > 0:
                 db.commit()
         except Exception:
             db.rollback()
-    yield
+    try:
+        yield
+    finally:
+        dispose_all_engines()
 
 
 app = FastAPI(
