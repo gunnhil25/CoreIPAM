@@ -1820,7 +1820,7 @@ const TopologyCanvasInner: React.FC = () => {
   const deviceCount = nodes.filter((n) => n.type === 'deviceNode').length;
 
   return (
-    <div className="space-y-2.5 h-[calc(100vh-104px)] flex flex-col">
+    <div className="space-y-2.5 h-[calc(100vh-2rem)] lg:h-[calc(100vh-3rem)] flex flex-col">
       {/* Primary Canvas Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">

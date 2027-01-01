@@ -23,11 +23,11 @@ import {
   Search,
   Sun,
   Moon,
+  Monitor,
   X,
 } from 'lucide-react';
-import { useTheme } from '../context/ThemeContext';
+import { ThemeMode, useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import { useHardwareSettings } from '../context/HardwareSettingsContext';
 import { Badge } from './Badge';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
@@ -82,10 +82,20 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: 'System',
     items: [
-      { to: '/users', label: 'Users', icon: Users, adminOnly: true },
+      { to: '/users', label: 'Users', icon: Users },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
   },
+];
+
+const THEME_OPTIONS: Array<{
+  mode: ThemeMode;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { mode: 'light', label: 'Light', icon: Sun },
+  { mode: 'dark', label: 'Dark', icon: Moon },
+  { mode: 'system', label: 'System', icon: Monitor },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'coreipam_sidebar_collapsed';
@@ -107,13 +117,9 @@ const AnimatedHamburgerIcon: React.FC<{ collapsed: boolean }> = ({ collapsed }) 
 );
 
 export const Layout: React.FC = () => {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme, cycleTheme } = useTheme();
   const { user, authEnabled, logout } = useAuth();
-  const { settings } = useHardwareSettings();
   const location = useLocation();
-  const topbarTranslucent = settings.topbar_translucent !== 'false';
-  const rawOpacity = Number(settings.topbar_opacity ?? 55);
-  const topbarOpacity = Number.isFinite(rawOpacity) ? Math.min(95, Math.max(15, rawOpacity)) : 55;
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -165,38 +171,109 @@ export const Layout: React.FC = () => {
     items: group.items.filter((item) => !item.adminOnly || user?.role === 'admin'),
   })).filter((group) => group.items.length > 0);
 
+  const ActiveThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
+  const activeThemeLabel = theme === 'light' ? 'Light' : theme === 'dark' ? 'Dark' : 'System';
+
   const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
     <div className="flex flex-col h-full overflow-hidden select-none">
-      {/* Brand header */}
-      <div
-        className={`h-14 flex items-center border-b shrink-0 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          collapsed ? 'px-0 justify-center' : 'px-4 justify-between'
-        }`}
-      >
-        <div className={`flex items-center min-w-0 ${collapsed ? 'gap-0' : 'gap-2.5'}`}>
+      {/* Brand header + collapse hamburger */}
+      {collapsed ? (
+        <div className="py-2.5 border-b shrink-0 flex flex-col items-center gap-2">
           <img
             src="/favicon.svg"
             alt="CoreIPAM"
-            className={`w-7 h-7 rounded-lg shadow-sm shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              collapsed ? 'scale-105' : 'scale-100'
-            }`}
+            className="w-7 h-7 rounded-lg shadow-sm shrink-0 scale-105 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           />
-          <div
-            className={`sidebar-label overflow-hidden whitespace-nowrap ${
-              collapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[140px] opacity-100 translate-x-0'
-            }`}
-          >
-            <div className="text-sm font-semibold leading-none tracking-tight">CoreIPAM</div>
-            <div className="text-[10px] text-[var(--fg-muted)] mt-0.5">Network &amp; Topology</div>
-          </div>
-        </div>
-        {isMobile && (
           <button
-            className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close navigation menu"
+            type="button"
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            onMouseEnter={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setHoveredTooltip({ label: 'Expand sidebar (Ctrl+B)', top: rect.top + rect.height / 2 });
+            }}
+            onMouseLeave={() => setHoveredTooltip(null)}
+            className="p-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 active:scale-95 transition-all"
+            title="Expand sidebar (Ctrl+B)"
+            aria-label="Expand sidebar"
+            aria-expanded={false}
           >
-            <X className="w-4 h-4" />
+            <AnimatedHamburgerIcon collapsed={true} />
+          </button>
+        </div>
+      ) : (
+        <div className="h-14 px-3.5 border-b shrink-0 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/favicon.svg"
+              alt="CoreIPAM"
+              className="w-7 h-7 rounded-lg shadow-sm shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            />
+            <div className="sidebar-label overflow-hidden whitespace-nowrap max-w-[140px] opacity-100 translate-x-0">
+              <div className="text-sm font-semibold leading-none tracking-tight">CoreIPAM</div>
+              <div className="text-[10px] text-[var(--fg-muted)] mt-0.5">Network &amp; Topology</div>
+            </div>
+          </div>
+          {isMobile ? (
+            <button
+              type="button"
+              className="p-1.5 rounded-lg text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Close navigation menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              className="p-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 active:scale-95 transition-all shrink-0"
+              title="Collapse sidebar (Ctrl+B)"
+              aria-label="Collapse sidebar"
+              aria-expanded={true}
+            >
+              <AnimatedHamburgerIcon collapsed={false} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Search bar */}
+      <div className="px-2.5 pt-2.5 pb-1 shrink-0">
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            onMouseEnter={(e) => {
+              if (!isMobile) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setHoveredTooltip({ label: 'Search network (Ctrl+K)', top: rect.top + rect.height / 2 });
+              }
+            }}
+            onMouseLeave={() => {
+              if (!isMobile) setHoveredTooltip(null);
+            }}
+            className="w-full flex items-center justify-center py-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 transition-colors"
+            title="Search network (Ctrl+K)"
+            aria-label="Search network"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              setSearchOpen(true);
+            }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border bg-[var(--surface-2)] text-xs text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 transition-colors"
+            title="Search network (Ctrl+K)"
+            aria-label="Search network"
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <span className="flex-1 text-left truncate">Search...</span>
+            <kbd className="px-1.5 py-0.5 text-[10px] rounded border bg-[var(--surface)] font-mono shrink-0">
+              Ctrl K
+            </kbd>
           </button>
         )}
       </div>
@@ -255,7 +332,9 @@ export const Layout: React.FC = () => {
                     </span>
                     <span
                       className={`sidebar-label overflow-hidden whitespace-nowrap ${
-                        collapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[150px] opacity-100 translate-x-0'
+                        collapsed
+                          ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none'
+                          : 'max-w-[150px] opacity-100 translate-x-0'
                       }`}
                     >
                       {label}
@@ -268,17 +347,70 @@ export const Layout: React.FC = () => {
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="p-3 border-t space-y-2.5 shrink-0">
+      {/* Footer: 3-way theme toggle + user + meta */}
+      <div className="p-2.5 border-t space-y-2.5 shrink-0">
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={cycleTheme}
+            onMouseEnter={(e) => {
+              if (!isMobile) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setHoveredTooltip({
+                  label: `Theme: ${activeThemeLabel} (click to switch)`,
+                  top: rect.top + rect.height / 2,
+                });
+              }
+            }}
+            onMouseLeave={() => {
+              if (!isMobile) setHoveredTooltip(null);
+            }}
+            className="w-full flex items-center justify-center py-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 transition-colors"
+            title={`Theme: ${activeThemeLabel} (click to switch)`}
+            aria-label={`Theme: ${activeThemeLabel}. Click to cycle theme`}
+          >
+            <ActiveThemeIcon className="w-4 h-4 shrink-0" />
+          </button>
+        ) : (
+          <div
+            role="group"
+            aria-label="Theme mode"
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl border bg-[var(--surface-2)]/80"
+          >
+            {THEME_OPTIONS.map(({ mode, label, icon: Icon }) => {
+              const active = theme === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setTheme(mode)}
+                  aria-pressed={active}
+                  title={`Switch theme to ${label}`}
+                  className={`h-7 px-1 rounded-lg inline-flex items-center justify-center gap-1 text-[11px] transition-all active:scale-[0.97] ${
+                    active
+                      ? 'bg-indigo-500 text-white shadow-sm font-semibold'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface)]/60 font-medium'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {user && (
           <div
             className={`flex items-center transition-all duration-300 ${
-              collapsed ? 'justify-center' : 'justify-between gap-2'
+              collapsed ? 'justify-center' : 'justify-between gap-2 px-0.5'
             }`}
           >
             <div
               className={`sidebar-label min-w-0 overflow-hidden whitespace-nowrap ${
-                collapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[140px] opacity-100 translate-x-0'
+                collapsed
+                  ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none'
+                  : 'max-w-[145px] opacity-100 translate-x-0'
               }`}
             >
               <div className="text-xs font-medium font-mono truncate">{user.username}</div>
@@ -309,8 +441,9 @@ export const Layout: React.FC = () => {
             )}
           </div>
         )}
+
         <div
-          className={`sidebar-label text-[11px] text-[var(--fg-muted)] flex items-center justify-between overflow-hidden whitespace-nowrap ${
+          className={`sidebar-label px-0.5 text-[11px] text-[var(--fg-muted)] flex items-center justify-between overflow-hidden whitespace-nowrap ${
             collapsed ? 'max-h-0 opacity-0 pointer-events-none !mt-0' : 'max-h-6 opacity-100'
           }`}
         >
@@ -327,8 +460,8 @@ export const Layout: React.FC = () => {
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--fg)]">
       {/* Desktop collapsible sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 border-r bg-[var(--surface)] sticky top-0 h-screen sidebar-spring z-20 ${
-          sidebarCollapsed ? 'w-[68px]' : 'w-56'
+        className={`hidden md:block shrink-0 border-r bg-[var(--surface)] sticky top-0 h-screen sidebar-spring z-20 ${
+          sidebarCollapsed ? 'w-[68px]' : 'w-60'
         }`}
       >
         {renderSidebarContent(sidebarCollapsed, false)}
@@ -337,7 +470,7 @@ export const Layout: React.FC = () => {
       {/* Floating tooltip when desktop sidebar is collapsed */}
       {sidebarCollapsed && hoveredTooltip && (
         <div
-          className="hidden lg:flex fixed left-[76px] z-50 pointer-events-none items-center px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-[var(--fg)] text-xs font-medium shadow-lg whitespace-nowrap sidebar-tooltip"
+          className="hidden md:flex fixed left-[76px] z-50 pointer-events-none items-center px-2.5 py-1.5 rounded-lg border bg-[var(--surface)] text-[var(--fg)] text-xs font-medium shadow-lg whitespace-nowrap sidebar-tooltip"
           style={{ top: hoveredTooltip.top }}
         >
           {hoveredTooltip.label}
@@ -346,14 +479,16 @@ export const Layout: React.FC = () => {
 
       {/* Mobile slide-over drawer with smooth fade + slide */}
       <div
-        className={`fixed inset-0 z-40 lg:hidden transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          mobileOpen ? 'opacity-100 pointer-events-auto bg-black/55 backdrop-blur-[2px]' : 'opacity-0 pointer-events-none bg-black/0'
+        className={`fixed inset-0 z-40 md:hidden transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          mobileOpen
+            ? 'opacity-100 pointer-events-auto bg-black/55 backdrop-blur-[2px]'
+            : 'opacity-0 pointer-events-none bg-black/0'
         }`}
         onClick={() => setMobileOpen(false)}
         aria-hidden={!mobileOpen}
       >
         <aside
-          className={`w-60 h-full bg-[var(--surface)] border-r shadow-2xl sidebar-spring ${
+          className={`w-64 h-full bg-[var(--surface)] border-r shadow-2xl sidebar-spring ${
             mobileOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
           onClick={(e) => e.stopPropagation()}
@@ -362,61 +497,34 @@ export const Layout: React.FC = () => {
         </aside>
       </div>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header
-          className={`h-14 px-4 lg:px-6 border-b sticky top-0 z-30 flex items-center justify-between gap-3 transition-[background-color,backdrop-filter] duration-200 ${
-            topbarTranslucent ? 'backdrop-blur-md backdrop-saturate-150' : ''
-          }`}
-          style={{
-            backgroundColor: topbarTranslucent
-              ? `color-mix(in srgb, var(--surface) ${topbarOpacity}%, transparent)`
-              : 'var(--surface)',
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            {/* Mobile hamburger */}
-            <button
-              onClick={() => setMobileOpen((prev) => !prev)}
-              className="lg:hidden p-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 transition-colors"
-              title="Toggle navigation menu"
-              aria-label="Toggle navigation menu"
-            >
-              <AnimatedHamburgerIcon collapsed={!mobileOpen} />
-            </button>
-            {/* Desktop sidebar collapse/expand hamburger */}
-            <button
-              onClick={() => setSidebarCollapsed((prev) => !prev)}
-              className="hidden lg:inline-flex items-center justify-center p-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 active:scale-95 transition-all"
-              title={sidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-expanded={!sidebarCollapsed}
-            >
-              <AnimatedHamburgerIcon collapsed={sidebarCollapsed} />
-            </button>
-            <button
-              onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border bg-[var(--surface-2)] text-xs text-[var(--fg-muted)] hover:text-[var(--fg)] w-52 sm:w-72 transition-colors"
-            >
-              <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="flex-1 text-left truncate">Search network...</span>
-              <kbd className="hidden sm:inline px-1.5 py-0.5 text-[10px] rounded border bg-[var(--surface)]">Ctrl K</kbd>
-            </button>
-          </div>
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-lg border bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-indigo-500/40 active:scale-95 transition-all"
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </header>
+      {/* Main content (no horizontal top bar) */}
+      <main className="flex-1 p-4 pb-20 md:p-4 md:pb-4 lg:p-6 min-w-0">
+        <div key={location.pathname} className="page-enter h-full">
+          <Outlet />
+        </div>
+      </main>
 
-        <main className="flex-1 p-4 lg:p-6 min-w-0">
-          <div key={location.pathname} className="page-enter h-full">
-            <Outlet />
-          </div>
-        </main>
+      {/* Floating mobile quick-access pill (< md) */}
+      <div className="md:hidden fixed bottom-4 left-4 z-30 inline-flex items-center gap-1 p-1 rounded-full border bg-[var(--surface)]/92 backdrop-blur-md shadow-lg">
+        <button
+          type="button"
+          onClick={() => setMobileOpen((prev) => !prev)}
+          className="p-2 rounded-full text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
+          title="Toggle navigation menu"
+          aria-label="Toggle navigation menu"
+        >
+          <AnimatedHamburgerIcon collapsed={!mobileOpen} />
+        </button>
+        <span className="h-4 w-px bg-[var(--border)]" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="p-2 rounded-full text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)] transition-colors"
+          title="Search network"
+          aria-label="Search network"
+        >
+          <Search className="w-4 h-4" />
+        </button>
       </div>
 
       <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
