@@ -80,9 +80,12 @@ npm.cmd run dev
    - Sites, Racks (with interactive U-slot elevation & overlap validation), VLANs (1–4094 unique per site), Subnets (CIDR overlap rejection, utilization %, `next_available_ip`, `/24`-paginated color-coded IP Grid with click-to-allocate), IP Addresses (`ip_int` numeric sorting), Devices (hypervisor parent-child nesting), Links (M2M tagged VLANs), Wireless SSIDs (M2M APs), and VPNs (peers as public keys/notes only).
    - Auto-generated `@xyflow/react` + `elkjs` topology with **Physical (L1/L2)** vs **Logical (VLAN grouping + VM nesting)** views, filters (Site/VLAN/Role), persisted drag-and-drop coordinates in `topology_layouts`, Auto-Layout reset, PNG/SVG export, and node inspector drawer.
    - Global Search (`Ctrl+K` / `Cmd+K`), dark/light mode toggle, AuditLog feed on Dashboard, and one-click sample homelab seed.
-2. **Auth & RBAC:**
-   - `scrypt` password hashing (stdlib), `HS256` JWT Bearer tokens (`PyJWT`), first-run admin setup (`/api/v1/auth/setup`), login, `/me`, change-password, and admin-only Users management UI (`admin`, `editor`, `viewer`) with last-active-admin protection.
-   - Route access: `/api/v1/health` public; `GET` endpoints require any authenticated user; mutations require `editor` or `admin`; backup import, server snapshots, sample seed, and `/users` require `admin`.
+2. **Auth, 2-Role RBAC (`admin` / `user`) & Isolated Per-User Workspaces:**
+   - `scrypt` password hashing (stdlib), `HS256` JWT Bearer tokens (`PyJWT`) with `session_version` immediate revocation on suspend/demote/password reset.
+   - Only 2 roles: `admin` and `user` (legacy `editor`/`viewer` migrate automatically to `user` in Alembic `0014_two_roles_and_workspaces`).
+   - Primary admin uses `coreipam.db`; every other user gets an isolated SQLite DB at `<db_dir>/workspaces/user_<id>.db` and isolated snapshots under `<db_dir>/backups/user_<id>/`.
+   - Admins have full user management powers (create, delete + workspace cleanup, suspend/reactivate, upgrade/downgrade role, reset password, export/reset user workspace, optional self-registration toggle on Login page) plus an **Admin Workspace Switcher** (`X-Workspace-User-Id`).
+   - All authenticated users can edit their own profile (`PUT /api/v1/auth/me`), change their own password, import/export/seed/snapshot/reset **only** their own workspace.
 3. **WebGUI Access Links (Netipam-style):**
    - `access_url` column on `ip_addresses` (migration `0003`) + `management_url` on `devices`.
    - `normalize_web_url()` auto-prepends `http://` for bare `host:port/path` inputs and rejects unsafe schemes (`javascript:`, `data:`, etc.).

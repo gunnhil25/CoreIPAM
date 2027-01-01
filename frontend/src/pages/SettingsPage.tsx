@@ -158,6 +158,7 @@ export const SettingsPage: React.FC = () => {
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
   const [pendingDeleteSnap, setPendingDeleteSnap] = useState<string | null>(null);
   const [pendingImportPayload, setPendingImportPayload] = useState<{ name: string; parsed: unknown } | null>(null);
+  const [pendingResetMode, setPendingResetMode] = useState<'clean' | 'demo' | null>(null);
   const [htImportOpen, setHtImportOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -192,11 +193,9 @@ export const SettingsPage: React.FC = () => {
   const [editFdType, setEditFdType] = useState<'text' | 'number' | 'url' | 'date'>('text');
   const [editFdUnit, setEditFdUnit] = useState('');
 
-  const isAdmin = user?.role === 'admin';
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const loadSnapshots = async () => {
-    if (!isAdmin) return;
     try {
       setSnapshots(await api.get<BackupSnapshotMeta[]>('/backup/snapshots'));
     } catch {
@@ -216,7 +215,7 @@ export const SettingsPage: React.FC = () => {
     if (activeSection === 'backups' || activeSection === 'imports') {
       loadSnapshots();
     }
-  }, [isAdmin, activeSection]);
+  }, [activeSection]);
 
   useEffect(() => {
     if (activeSection === 'categories') {
@@ -365,14 +364,42 @@ export const SettingsPage: React.FC = () => {
     try {
       const res = await api.post<{ status: string; seeded: Record<string, number> }>('/seed/homelab');
       if (res.seeded.skipped) {
-        setMessage('Database already contains data. Sample seed skipped.');
-        toast.info('Database is not empty — sample seed skipped');
+        setMessage('Workspace already contains data. Sample seed skipped.');
+        toast.info('Workspace is not empty — sample seed skipped');
       } else {
         setMessage('Loaded sample homelab dataset.');
         toast.success('Loaded sample homelab dataset');
       }
     } catch (err: any) {
       setError(err.message || 'Seed failed.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleConfirmResetWorkspace = async () => {
+    if (!pendingResetMode) return;
+    setError('');
+    setMessage('');
+    setBusyAction(true);
+    try {
+      const res = await api.post<{ status: string; mode: string; pre_reset_snapshot?: string | null }>(
+        '/backup/reset',
+        { mode: pendingResetMode, create_pre_snapshot: true }
+      );
+      const snapNote = res.pre_reset_snapshot ? ` (snapshot saved: ${res.pre_reset_snapshot})` : '';
+      const msg =
+        pendingResetMode === 'demo'
+          ? `Workspace reset with sample homelab data${snapNote}.`
+          : `Workspace reset to empty state${snapNote}.`;
+      setMessage(msg);
+      toast.success(msg);
+      setPendingResetMode(null);
+      await refreshHardwareSettings();
+      await loadSnapshots();
+    } catch (err: any) {
+      setError(err.message || 'Failed to reset workspace.');
+      setPendingResetMode(null);
     } finally {
       setBusyAction(false);
     }
@@ -563,12 +590,6 @@ export const SettingsPage: React.FC = () => {
                     Currency formatting across Purchase History &amp; Wishlist, plus table density.
                   </p>
                 </div>
-                {!canEdit && (
-                  <p className="text-[11px] text-[var(--fg-muted)] px-3 py-2 rounded-lg border border-dashed bg-[var(--surface-2)]/40">
-                    Editing workspace preferences requires the <span className="font-medium text-[var(--fg)]">editor</span> or{' '}
-                    <span className="font-medium text-[var(--fg)]">admin</span> role.
-                  </p>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block">
                     <span className="text-[var(--fg-muted)]">Currency Symbol</span>
@@ -1344,24 +1365,20 @@ export const SettingsPage: React.FC = () => {
                   >
                     <Download className="w-3.5 h-3.5" /> Export JSON Backup
                   </button>
-                  {isAdmin && (
-                    <>
-                      <button
-                        onClick={() => fileRef.current?.click()}
-                        disabled={busyAction}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border hover:bg-[var(--surface-2)] text-xs font-medium disabled:opacity-50"
-                      >
-                        <Upload className="w-3.5 h-3.5" /> Import JSON Backup
-                      </button>
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        accept="application/json,.json"
-                        onChange={handleFilePicked}
-                        className="hidden"
-                      />
-                    </>
-                  )}
+                  <button
+                    onClick={() => fileRef.current?.click()}
+                    disabled={busyAction}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border hover:bg-[var(--surface-2)] text-xs font-medium disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" /> Import JSON Backup
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleFilePicked}
+                    className="hidden"
+                  />
                 </div>
               </div>
 
@@ -1386,140 +1403,151 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              {isAdmin ? (
-                <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 card-elevated">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-sm font-semibold">Server Snapshots</h2>
-                      <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-                        Save and restore timestamped JSON snapshots stored in the server{' '}
-                        <span className="font-mono">backups/</span> directory.
-                      </p>
-                    </div>
-                    <button
-                      onClick={handleCreateSnapshot}
-                      disabled={busyAction}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium disabled:opacity-50"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> {busyAction ? 'Working...' : 'Create Snapshot'}
-                    </button>
-                  </div>
-
-                  {snapshots.length === 0 ? (
-                    <p className="text-xs text-[var(--fg-muted)] py-4 text-center border border-dashed rounded-xl">
-                      No server snapshots saved yet.
+              <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 card-elevated">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold">Workspace Snapshots</h2>
+                    <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                      Save and restore timestamped JSON snapshots stored exclusively for this workspace.
                     </p>
-                  ) : (
-                    <div className="rounded-xl border overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="border-b bg-[var(--surface-2)]/60 text-[var(--fg-muted)]">
-                          <tr>
-                            <th className="px-3 py-2 font-medium">Filename</th>
-                            <th className="px-3 py-2 font-medium">Contents</th>
-                            <th className="px-3 py-2 font-medium">Size</th>
-                            <th className="px-3 py-2 font-medium text-right">Actions</th>
+                  </div>
+                  <button
+                    onClick={handleCreateSnapshot}
+                    disabled={busyAction}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> {busyAction ? 'Working...' : 'Create Snapshot'}
+                  </button>
+                </div>
+
+                {snapshots.length === 0 ? (
+                  <p className="text-xs text-[var(--fg-muted)] py-4 text-center border border-dashed rounded-xl">
+                    No snapshots saved for this workspace yet.
+                  </p>
+                ) : (
+                  <div className="rounded-xl border overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b bg-[var(--surface-2)]/60 text-[var(--fg-muted)]">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Filename</th>
+                          <th className="px-3 py-2 font-medium">Contents</th>
+                          <th className="px-3 py-2 font-medium">Size</th>
+                          <th className="px-3 py-2 font-medium text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {snapshots.map((s) => (
+                          <tr key={s.filename} className="hover:bg-[var(--surface-2)]/45 transition-colors">
+                            <td className="px-3 py-2">
+                              <div className="font-mono text-[11px] font-medium">{s.filename}</div>
+                              <div className="text-[10px] text-[var(--fg-muted)]">
+                                {new Date(s.created_at).toLocaleString()}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-[var(--fg-muted)] font-mono text-[11px]">
+                              {s.subnet_count}s · {s.ip_count}ip · {s.device_count}d
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
+                              {formatBytes(s.size_bytes)}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              <button
+                                onClick={() => handleDownloadSnapshot(s.filename)}
+                                className="inline-flex p-1.5 rounded-lg hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                                title="Download"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setPendingRestore(s.filename)}
+                                className="inline-flex p-1.5 rounded-lg hover:bg-indigo-500/15 text-[var(--accent-fg)]"
+                                title="Restore"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setPendingDeleteSnap(s.filename)}
+                                className="inline-flex p-1.5 rounded-lg hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-500"
+                                title="Delete"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody className="divide-y">
-                          {snapshots.map((s) => (
-                            <tr key={s.filename} className="hover:bg-[var(--surface-2)]/45 transition-colors">
-                              <td className="px-3 py-2">
-                                <div className="font-mono text-[11px] font-medium">{s.filename}</div>
-                                <div className="text-[10px] text-[var(--fg-muted)]">
-                                  {new Date(s.created_at).toLocaleString()}
-                                </div>
-                              </td>
-                              <td className="px-3 py-2 text-[var(--fg-muted)] font-mono text-[11px]">
-                                {s.subnet_count}s · {s.ip_count}ip · {s.device_count}d
-                              </td>
-                              <td className="px-3 py-2 font-mono text-[11px] text-[var(--fg-muted)]">
-                                {formatBytes(s.size_bytes)}
-                              </td>
-                              <td className="px-3 py-2 text-right whitespace-nowrap">
-                                <button
-                                  onClick={() => handleDownloadSnapshot(s.filename)}
-                                  className="inline-flex p-1.5 rounded-lg hover:bg-[var(--surface-2)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                                  title="Download"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => setPendingRestore(s.filename)}
-                                  className="inline-flex p-1.5 rounded-lg hover:bg-indigo-500/15 text-[var(--accent-fg)]"
-                                  title="Restore"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => setPendingDeleteSnap(s.filename)}
-                                  className="inline-flex p-1.5 rounded-lg hover:bg-rose-500/15 text-[var(--fg-muted)] hover:text-rose-500"
-                                  title="Delete"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="rounded-2xl border bg-[var(--surface)] p-5 text-xs text-[var(--fg-muted)] card-elevated">
-                  Importing JSON backups and managing server snapshots require the{' '}
-                  <span className="font-medium text-[var(--fg)]">admin</span> role.
-                </div>
-              )}
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
           {/* Section 5: Imports & Seed Data */}
           {activeSection === 'imports' && (
             <>
-              {isAdmin ? (
-                <>
-                  <div className="rounded-2xl border border-indigo-500/35 bg-indigo-500/5 p-5 space-y-3 card-elevated">
-                    <div>
-                      <h2 className="text-sm font-semibold">Import from Hardware Tracker</h2>
-                      <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-                        Migrate your <span className="font-mono">hardware-tracker</span> JSON backup with a 2-step
-                        reconciliation wizard that auto-matches existing devices (IP/name/role) and links unassigned
-                        purchases without creating duplicates.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setHtImportOpen(true)}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium"
-                    >
-                      <Upload className="w-3.5 h-3.5" /> Launch Import Wizard
-                    </button>
-                  </div>
-
-                  <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-3 card-elevated">
-                    <div>
-                      <h2 className="text-sm font-semibold">Sample Homelab Data</h2>
-                      <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-                        Populates an example homelab (sites, 12U rack, 4 VLANs, subnets, Proxmox host with VMs/LXCs,
-                        links, SSIDs, and VPNs) if your database is empty.
-                      </p>
-                    </div>
-                    <button
-                      onClick={handleSeed}
-                      disabled={busyAction}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-indigo-500/40 text-[var(--accent-fg)] hover:bg-indigo-500/15 text-xs font-medium disabled:opacity-50"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" /> Load Sample Homelab Data
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="rounded-2xl border bg-[var(--surface)] p-5 text-xs text-[var(--fg-muted)] card-elevated">
-                  Importing from Hardware Tracker and loading sample homelab data require the{' '}
-                  <span className="font-medium text-[var(--fg)]">admin</span> role.
+              <div className="rounded-2xl border border-indigo-500/35 bg-indigo-500/5 p-5 space-y-3 card-elevated">
+                <div>
+                  <h2 className="text-sm font-semibold">Import from Hardware Tracker</h2>
+                  <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                    Migrate your <span className="font-mono">hardware-tracker</span> JSON backup with a 2-step
+                    reconciliation wizard that auto-matches existing devices (IP/name/role) and links unassigned
+                    purchases without creating duplicates.
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setHtImportOpen(true)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium"
+                >
+                  <Upload className="w-3.5 h-3.5" /> Launch Import Wizard
+                </button>
+              </div>
+
+              <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-3 card-elevated">
+                <div>
+                  <h2 className="text-sm font-semibold">Sample Homelab Data</h2>
+                  <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                    Populates an example homelab (sites, 12U rack, 4 VLANs, subnets, Proxmox host with VMs/LXCs,
+                    links, SSIDs, and VPNs) if this workspace is empty.
+                  </p>
+                </div>
+                <button
+                  onClick={handleSeed}
+                  disabled={busyAction}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-indigo-500/40 text-[var(--accent-fg)] hover:bg-indigo-500/15 text-xs font-medium disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Load Sample Homelab Data
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-5 space-y-3 card-elevated">
+                <div>
+                  <h2 className="text-sm font-semibold text-rose-700 dark:text-rose-300">Reset Workspace</h2>
+                  <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                    Clears all inventory, hardware, drives, purchases, wishlist, and topology data inside this
+                    workspace only. An automatic safety snapshot is saved before resetting.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => setPendingResetMode('clean')}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset to Empty Workspace
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => setPendingResetMode('demo')}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 text-xs font-medium disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Reset with Sample Homelab
+                  </button>
+                </div>
+              </div>
             </>
           )}
         </div>
@@ -1555,11 +1583,21 @@ export const SettingsPage: React.FC = () => {
 
       <ConfirmModal
         open={!!pendingDeleteSnap}
-        title="Delete Server Snapshot?"
+        title="Delete Snapshot?"
         description={pendingDeleteSnap ? `Permanently delete snapshot "${pendingDeleteSnap}" from disk?` : ''}
         busy={busyAction}
         onConfirm={handleConfirmDeleteSnapshot}
         onClose={() => setPendingDeleteSnap(null)}
+      />
+
+      <ConfirmModal
+        open={!!pendingResetMode}
+        title={pendingResetMode === 'demo' ? 'Reset Workspace with Sample Data?' : 'Reset Workspace to Empty?'}
+        description="This will wipe all inventory, hardware, storage drives, ledger entries, wishlist items, and topology layouts in this workspace. An automatic snapshot will be saved first."
+        confirmLabel={pendingResetMode === 'demo' ? 'Reset & Seed Demo' : 'Reset Workspace'}
+        busy={busyAction}
+        onConfirm={handleConfirmResetWorkspace}
+        onClose={() => setPendingResetMode(null)}
       />
 
       <HardwareTrackerImportModal
