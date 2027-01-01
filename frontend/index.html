@@ -10,9 +10,10 @@
     <script>
       (function () {
         try {
-          if (localStorage.getItem('coreipam-theme') === 'light') {
-            document.documentElement.classList.remove('dark');
-          }
+          var saved = localStorage.getItem('coreipam-theme') || 'system';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = saved === 'dark' || (saved !== 'light' && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
         } catch (_) {}
       })();
     </script>

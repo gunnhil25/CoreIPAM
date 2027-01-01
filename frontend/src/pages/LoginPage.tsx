@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Moon, Sun, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, Lock, Monitor, Moon, Sun, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
+import { ThemeMode, useTheme } from '../context/ThemeContext';
+
+const THEME_OPTIONS: Array<{ mode: ThemeMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { mode: 'light', label: 'Light', icon: Sun },
+  { mode: 'dark', label: 'Dark', icon: Moon },
+  { mode: 'system', label: 'System', icon: Monitor },
+];
 
 export const LoginPage: React.FC = () => {
   const { needsSetup, login, setup } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -43,15 +49,32 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="min-h-screen relative flex items-center justify-center p-4 bg-[var(--bg)] text-[var(--fg)]">
-      <button
-        type="button"
-        onClick={toggleTheme}
-        className="absolute top-4 right-4 p-2 rounded-xl border bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors shadow-sm"
-        title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        aria-label="Toggle theme"
+      <div
+        role="group"
+        aria-label="Theme mode"
+        className="absolute top-4 right-4 inline-flex items-center gap-0.5 p-1 rounded-xl border bg-[var(--surface)] shadow-sm"
       >
-        {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-      </button>
+        {THEME_OPTIONS.map(({ mode, label, icon: Icon }) => {
+          const active = theme === mode;
+          return (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setTheme(mode)}
+              aria-pressed={active}
+              title={`Theme: ${label}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                active
+                  ? 'bg-indigo-500 text-white shadow-sm'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-2)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="w-full max-w-sm rounded-2xl border bg-[var(--surface)] shadow-2xl p-6 space-y-5 modal-panel-enter">
         <div className="flex items-center gap-3">

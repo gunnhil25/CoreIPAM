@@ -325,7 +325,7 @@ async function layoutWithElk(
 
 const TopologyCanvasInner: React.FC = () => {
   const { user } = useAuth();
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
   const toast = useToast();
   const canEdit = user?.role === 'admin' || user?.role === 'editor';
   const { fitView } = useReactFlow();
@@ -1797,7 +1797,7 @@ const TopologyCanvasInner: React.FC = () => {
     if (!wrapperRef.current) return;
     try {
       const { toPng, toSvg } = await import('html-to-image');
-      const bg = theme === 'dark' ? '#0a0d14' : '#f4f6fb';
+      const bg = resolvedTheme === 'dark' ? '#0a0d14' : '#f4f6fb';
       const filter = (el: HTMLElement) => {
         const cls = el?.classList;
         if (!cls) return true;
