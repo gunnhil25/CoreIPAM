@@ -5,7 +5,7 @@ A sleek, lightweight, self-hosted **IPAM & Network Topology** web application bu
 ## Features
 - **FastAPI + SQLAlchemy 2.0 + Alembic + SQLite (WAL mode)** stored in `/data/coreipam.db`.
 - **Built-in Auth & RBAC (`admin`, `editor`, `viewer`)** with first-run admin account setup, JWT Bearer tokens, `scrypt` password hashing, and an admin **Users** management UI.
-- **React 19 + TypeScript + Vite + Tailwind CSS** dark-mode-first UI with light mode toggle.
+- **React 19 + TypeScript + Vite + Tailwind CSS** sidebar-first UI (no top horizontal bar) with collapsible rail, top search (`Ctrl+K`), and 3-way **Light / Dark / System** theme toggle.
 - **Interactive Color-Coded Subnet IP Grid** with quick-allocate modal and `/24` pagination for larger subnets.
 - **Interactive Rack Elevation View** scaled by device U-height with U-slot overlap validation.
 - **Auto-Generated Topology (`@xyflow/react` + `elkjs`)** with Physical (L1/L2) vs. Logical (VLAN/Hypervisor-to-VM) views, saved drag-and-drop layouts, and PNG/SVG export.

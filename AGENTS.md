@@ -36,12 +36,12 @@ CoreIPAM/
 ├── frontend/
 │   └── src/
 │       ├── api/client.ts            # fetch wrapper with Bearer token, 401 listener, api.download()
-│       ├── context/                 # AuthContext, HardwareSettingsContext, ThemeContext (dark-first), ToastContext
+│       ├── context/                 # AuthContext, HardwareSettingsContext, ThemeContext (light/dark/system), ToastContext
 │       ├── components/              # Layout, GlobalSearchModal, HardwareTrackerImportModal, Modal, SlideDrawer, Badge, EmptyState
 │       ├── pages/                   # Dashboard, Topology (@xyflow/react + elkjs), Subnets, SubnetDetail,
 │       │                            # IPAddresses, Devices, ActiveHardware, StorageDrives, PurchaseHistory, Wishlist,
-│       │                            # Links, VLANs, Racks, Wireless, VPNs, Sites, Users (admin),
-│       │                            # Settings (password/JSON/CSV/snapshots/HT import), Login
+│       │                            # Links, VLANs, Racks, Wireless, VPNs, Sites, Users (My Account password + admin directory),
+│       │                            # Settings (sectioned: general/categories/fields/backups/imports), Login
 │       └── types/index.ts
 ├── Dockerfile                       # Multi-stage node:22-alpine -> python:3.12-slim
 ├── docker-compose.yml               # ghcr.io/gunnhil25/coreipam:latest, ./data:/data, port 8080
