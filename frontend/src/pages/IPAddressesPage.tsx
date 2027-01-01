@@ -24,7 +24,7 @@ function shortUrlLabel(url: string): string {
 export const IPAddressesPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [ips, setIps] = useState<IPAddress[]>([]);
   const [subnets, setSubnets] = useState<Subnet[]>([]);

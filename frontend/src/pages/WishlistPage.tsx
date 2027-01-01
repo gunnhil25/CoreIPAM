@@ -29,7 +29,7 @@ export const WishlistPage: React.FC = () => {
   const toast = useToast();
   const { settings, formatCurrency, getOptionNames, getOptionColor, refreshHardwareSettings } =
     useHardwareSettings();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [devices, setDevices] = useState<HardwareDevice[]>([]);

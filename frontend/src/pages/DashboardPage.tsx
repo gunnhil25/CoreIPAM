@@ -19,7 +19,6 @@ import {
   Wifi,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useHardwareSettings } from '../context/HardwareSettingsContext';
 import { DashboardResponse } from '../types';
@@ -28,10 +27,8 @@ import { getContrastTextColor } from '../utils/color';
 import { formatCapacityGb } from '../utils/hardwareCopy';
 
 export const DashboardPage: React.FC = () => {
-  const { user } = useAuth();
   const toast = useToast();
   const { formatCurrency, getOptionColor } = useHardwareSettings();
-  const isAdmin = user?.role === 'admin';
 
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -117,7 +114,7 @@ export const DashboardPage: React.FC = () => {
             Overview of your homelab IP space, hardware, and topology
           </p>
         </div>
-        {isEmpty && isAdmin && (
+        {isEmpty && (
           <button
             onClick={handleSeed}
             disabled={seeding}

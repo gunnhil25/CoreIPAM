@@ -62,7 +62,7 @@ export const ActiveHardwarePage: React.FC = () => {
     getOptionColor,
     refreshHardwareSettings,
   } = useHardwareSettings();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
   const compact = settings.compact_tables === 'true';
 
   const [searchParams, setSearchParams] = useSearchParams();

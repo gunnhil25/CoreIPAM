@@ -24,7 +24,7 @@ const PRESET_PROTOCOLS = ['WireGuard', 'Tailscale', 'OpenVPN', 'IPsec', 'ZeroTie
 export const VPNsPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [vpns, setVpns] = useState<VPN[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);

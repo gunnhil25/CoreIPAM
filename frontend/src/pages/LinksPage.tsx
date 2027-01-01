@@ -24,7 +24,7 @@ const PRESET_LINK_TYPES = ['ethernet', 'fiber', 'dac', 'wireless', 'vpn', 'virtu
 export const LinksPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [links, setLinks] = useState<NetLink[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);

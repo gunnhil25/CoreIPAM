@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
+import { useAuth } from './AuthContext';
 import { AppSettings, CustomFieldDef, FieldDefEntityType, OptionCategory, OptionItem } from '../types';
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -25,11 +26,13 @@ interface HardwareSettingsContextValue {
 const HardwareSettingsContext = createContext<HardwareSettingsContextValue | null>(null);
 
 export const HardwareSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, workspaceRevision } = useAuth();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [options, setOptions] = useState<OptionItem[]>([]);
   const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>([]);
 
   const refreshHardwareSettings = useCallback(async () => {
+    if (!user) return;
     try {
       const [s, opts, defs] = await Promise.all([
         api.get<AppSettings>('/settings'),
@@ -42,11 +45,13 @@ export const HardwareSettingsProvider: React.FC<{ children: React.ReactNode }> =
     } catch {
       // leave defaults if unauthenticated or transiently unavailable
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    refreshHardwareSettings();
-  }, [refreshHardwareSettings]);
+    if (user) {
+      refreshHardwareSettings();
+    }
+  }, [user, workspaceRevision, refreshHardwareSettings]);
 
   const setLocalSetting = useCallback((key: string, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));

@@ -49,7 +49,7 @@ function shortSlotLabel(ip: string, ipVersion: 4 | 6): string {
 export const IPGridsPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [subnets, setSubnets] = useState<Subnet[]>([]);
   const [grids, setGrids] = useState<Record<number, SubnetGridResponse>>({});

@@ -19,7 +19,7 @@ import {
 export const SitesPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [sites, setSites] = useState<Site[]>([]);
   const [open, setOpen] = useState(false);

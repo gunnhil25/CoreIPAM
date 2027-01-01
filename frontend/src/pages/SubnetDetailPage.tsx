@@ -35,7 +35,7 @@ export const SubnetDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [page, setPage] = useState(0);
   const [grid, setGrid] = useState<SubnetGridResponse | null>(null);

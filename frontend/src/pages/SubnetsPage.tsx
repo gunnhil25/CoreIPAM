@@ -22,7 +22,7 @@ import {
 export const SubnetsPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [subnets, setSubnets] = useState<Subnet[]>([]);
   const [sites, setSites] = useState<Site[]>([]);

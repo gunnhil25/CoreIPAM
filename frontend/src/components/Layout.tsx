@@ -24,6 +24,8 @@ import {
   Sun,
   Moon,
   Monitor,
+  ArrowLeft,
+  Eye,
   X,
 } from 'lucide-react';
 import { ThemeMode, useTheme } from '../context/ThemeContext';
@@ -118,7 +120,7 @@ const AnimatedHamburgerIcon: React.FC<{ collapsed: boolean }> = ({ collapsed }) 
 
 export const Layout: React.FC = () => {
   const { theme, setTheme, cycleTheme } = useTheme();
-  const { user, authEnabled, logout } = useAuth();
+  const { user, authEnabled, activeWorkspace, switchWorkspace, workspaceRevision, logout } = useAuth();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -416,7 +418,7 @@ export const Layout: React.FC = () => {
               <div className="text-xs font-medium font-mono truncate">{user.username}</div>
               <Badge
                 label={user.role}
-                tone={user.role === 'admin' ? 'deprecated' : user.role === 'editor' ? 'static' : 'neutral'}
+                tone={user.role === 'admin' ? 'deprecated' : 'static'}
                 className="mt-1"
               />
             </div>
@@ -498,8 +500,27 @@ export const Layout: React.FC = () => {
       </div>
 
       {/* Main content (no horizontal top bar) */}
-      <main className="flex-1 p-4 pb-20 md:p-4 md:pb-4 lg:p-6 min-w-0">
-        <div key={location.pathname} className="page-enter h-full">
+      <main className="flex-1 p-4 pb-20 md:p-4 md:pb-4 lg:p-6 min-w-0 flex flex-col gap-4">
+        {user?.role === 'admin' && activeWorkspace && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/12 text-amber-900 dark:text-amber-200 text-xs shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Eye className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="truncate">
+                Viewing <span className="font-mono font-semibold">@{activeWorkspace.username}</span>&apos;s CoreIPAM
+                instance{' '}
+                <span className="text-[11px] opacity-80">(admin full-control mode)</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => switchWorkspace(null)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-[var(--surface)] text-[var(--fg)] font-medium hover:bg-[var(--surface-2)] transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Return to My Instance
+            </button>
+          </div>
+        )}
+        <div key={`${location.pathname}:${workspaceRevision}`} className="page-enter flex-1 min-h-0">
           <Outlet />
         </div>
       </main>

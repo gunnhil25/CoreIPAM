@@ -10,21 +10,25 @@ const THEME_OPTIONS: Array<{ mode: ThemeMode; label: string; icon: React.Compone
 ];
 
 export const LoginPage: React.FC = () => {
-  const { needsSetup, login, setup } = useAuth();
+  const { needsSetup, allowRegistration, login, setup, register } = useAuth();
   const { theme, setTheme } = useTheme();
+  const [registerMode, setRegisterMode] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [seedDemo, setSeedDemo] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const isCreatingAccount = needsSetup || (allowRegistration && registerMode);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (needsSetup && password !== confirmPassword) {
+    if (isCreatingAccount && password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
@@ -36,6 +40,14 @@ export const LoginPage: React.FC = () => {
           password,
           email: email.trim() || undefined,
           full_name: fullName.trim() || undefined,
+        });
+      } else if (allowRegistration && registerMode) {
+        await register({
+          username: username.trim(),
+          password,
+          email: email.trim() || undefined,
+          full_name: fullName.trim() || undefined,
+          seed_mode: seedDemo ? 'demo' : 'clean',
         });
       } else {
         await login(username.trim(), password);
@@ -82,7 +94,11 @@ export const LoginPage: React.FC = () => {
           <div>
             <h1 className="text-base font-semibold leading-none tracking-tight">CoreIPAM</h1>
             <p className="text-xs text-[var(--fg-muted)] mt-1">
-              {needsSetup ? 'Create initial admin account' : 'Sign in to your homelab IPAM'}
+              {needsSetup
+                ? 'Create initial admin account'
+                : registerMode && allowRegistration
+                ? 'Create your isolated CoreIPAM account'
+                : 'Sign in to your homelab IPAM'}
             </p>
           </div>
         </div>
@@ -99,7 +115,7 @@ export const LoginPage: React.FC = () => {
             <input
               required
               autoFocus
-              minLength={needsSetup ? 3 : 1}
+              minLength={isCreatingAccount ? 3 : 1}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={needsSetup ? 'admin' : 'Enter username'}
@@ -107,14 +123,14 @@ export const LoginPage: React.FC = () => {
             />
           </label>
 
-          {needsSetup && (
+          {isCreatingAccount && (
             <>
               <label className="block">
                 <span className="text-[var(--fg-muted)]">Full Name (optional)</span>
                 <input
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Homelab Admin"
+                  placeholder="Homelab User"
                   className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
                 />
               </label>
@@ -124,7 +140,7 @@ export const LoginPage: React.FC = () => {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@home.lan"
+                  placeholder="user@home.lan"
                   className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
                 />
               </label>
@@ -137,10 +153,10 @@ export const LoginPage: React.FC = () => {
               <input
                 required
                 type={showPassword ? 'text' : 'password'}
-                minLength={needsSetup ? 8 : 1}
+                minLength={isCreatingAccount ? 8 : 1}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter password'}
+                placeholder={isCreatingAccount ? 'Minimum 8 characters' : 'Enter password'}
                 className="w-full px-3 py-2 pr-9 rounded-lg border bg-[var(--surface-2)] outline-none"
               />
               <button
@@ -155,7 +171,7 @@ export const LoginPage: React.FC = () => {
             </div>
           </label>
 
-          {needsSetup && (
+          {isCreatingAccount && (
             <label className="block">
               <span className="text-[var(--fg-muted)]">Confirm Password</span>
               <input
@@ -170,21 +186,62 @@ export const LoginPage: React.FC = () => {
             </label>
           )}
 
+          {!needsSetup && allowRegistration && registerMode && (
+            <label className="flex items-center gap-2 pt-0.5 cursor-pointer text-[var(--fg-muted)]">
+              <input
+                type="checkbox"
+                checked={seedDemo}
+                onChange={(e) => setSeedDemo(e.target.checked)}
+              />
+              <span>Preload sample homelab data in my workspace</span>
+            </label>
+          )}
+
           <button
             type="submit"
             disabled={submitting}
             className="w-full mt-2 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium shadow-sm active:scale-[0.99] disabled:opacity-50 transition-all"
           >
-            {needsSetup ? <UserPlus className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            {isCreatingAccount ? <UserPlus className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             {submitting
-              ? needsSetup
+              ? isCreatingAccount
                 ? 'Creating account...'
                 : 'Signing in...'
               : needsSetup
               ? 'Create Admin Account'
+              : registerMode && allowRegistration
+              ? 'Create Account'
               : 'Sign In'}
           </button>
         </form>
+
+        {!needsSetup && allowRegistration && (
+          <div className="pt-2 border-t text-center text-xs text-[var(--fg-muted)]">
+            {registerMode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegisterMode(false);
+                  setError('');
+                }}
+                className="text-[var(--accent-fg)] hover:underline font-medium"
+              >
+                Already have an account? Sign in
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegisterMode(true);
+                  setError('');
+                }}
+                className="text-[var(--accent-fg)] hover:underline font-medium"
+              >
+                Don&apos;t have an account? Create one
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

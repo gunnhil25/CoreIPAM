@@ -22,7 +22,7 @@ const VLAN_COLOR_PRESETS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#facc15
 export const VLANsPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [vlans, setVlans] = useState<VLAN[]>([]);
   const [sites, setSites] = useState<Site[]>([]);

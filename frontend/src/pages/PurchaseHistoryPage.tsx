@@ -90,7 +90,7 @@ export const PurchaseHistoryPage: React.FC = () => {
   const toast = useToast();
   const { settings, formatCurrency, getOptionNames, getOptionColor, refreshHardwareSettings } =
     useHardwareSettings();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
   const compact = settings.compact_tables === 'true';
 
   const [items, setItems] = useState<Transaction[]>([]);

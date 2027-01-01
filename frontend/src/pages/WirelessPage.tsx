@@ -23,7 +23,7 @@ const PRESET_SECURITY = ['WPA3', 'WPA2/WPA3', 'WPA2-Enterprise', 'WPA3-Enterpris
 export const WirelessPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [ssids, setSsids] = useState<WirelessSSID[]>([]);
   const [sites, setSites] = useState<Site[]>([]);

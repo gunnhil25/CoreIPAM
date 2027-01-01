@@ -327,7 +327,7 @@ const TopologyCanvasInner: React.FC = () => {
   const { user } = useAuth();
   const { resolvedTheme } = useTheme();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
   const { fitView } = useReactFlow();
 
   const [mode, setMode] = useState<TopologyMode>('physical');

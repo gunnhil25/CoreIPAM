@@ -68,7 +68,7 @@ export const DevicesPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
   const { formatCurrency, getOptionNames } = useHardwareSettings();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [devices, setDevices] = useState<Device[]>([]);
   const [sites, setSites] = useState<Site[]>([]);

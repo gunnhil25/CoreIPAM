@@ -356,7 +356,7 @@ export interface TopologyResponse {
   annotations: TopologyAnnotation[];
 }
 
-export type UserRole = 'admin' | 'editor' | 'viewer';
+export type UserRole = 'admin' | 'user';
 
 export interface User {
   id: number;
@@ -365,14 +365,23 @@ export interface User {
   full_name?: string | null;
   role: UserRole;
   is_active: boolean;
+  workspace_key?: string;
   last_login_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
+export interface WorkspaceTarget {
+  id: number;
+  username: string;
+  full_name?: string | null;
+  role: UserRole;
+}
+
 export interface AuthStatus {
   auth_enabled: boolean;
   needs_setup: boolean;
+  allow_registration?: boolean;
 }
 
 export interface TokenResponse {

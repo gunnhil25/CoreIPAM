@@ -27,7 +27,7 @@ interface RackElevationResponse {
 export const RacksPage: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
-  const canEdit = user?.role === 'admin' || user?.role === 'editor';
+  const canEdit = Boolean(user);
 
   const [racks, setRacks] = useState<Rack[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
