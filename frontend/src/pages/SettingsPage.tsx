@@ -3,7 +3,6 @@ import {
   Camera,
   Download,
   FileSpreadsheet,
-  KeyRound,
   Plus,
   RotateCcw,
   Sparkles,
@@ -51,7 +50,7 @@ function summarizeRestored(restored: Record<string, number>): string {
 }
 
 export const SettingsPage: React.FC = () => {
-  const { user, authEnabled } = useAuth();
+  const { user } = useAuth();
   const toast = useToast();
   const {
     settings,
@@ -63,9 +62,6 @@ export const SettingsPage: React.FC = () => {
   } = useHardwareSettings();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [snapshots, setSnapshots] = useState<BackupSnapshotMeta[]>([]);
   const [busyAction, setBusyAction] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<string | null>(null);
@@ -96,32 +92,6 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     loadSnapshots();
   }, [isAdmin]);
-
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setMessage('');
-    if (newPassword !== confirmPassword) {
-      setError('New password and confirmation do not match.');
-      return;
-    }
-    setBusyAction(true);
-    try {
-      await api.post('/auth/change-password', {
-        current_password: currentPassword,
-        new_password: newPassword,
-      });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setMessage('Password updated successfully.');
-      toast.success('Password updated');
-    } catch (err: any) {
-      setError(err.message || 'Failed to change password.');
-    } finally {
-      setBusyAction(false);
-    }
-  };
 
   const handleExportJson = async () => {
     setError('');
@@ -295,58 +265,6 @@ export const SettingsPage: React.FC = () => {
         <div className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/15 text-rose-800 dark:text-rose-300 text-xs">
           {error}
         </div>
-      )}
-
-      {authEnabled && user && user.id !== 0 && (
-        <form onSubmit={handlePasswordChange} className="rounded-2xl border bg-[var(--surface)] p-5 space-y-3 text-xs card-elevated">
-          <div>
-            <h2 className="text-sm font-semibold">Change My Password</h2>
-            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-              Signed in as <span className="font-mono text-[var(--fg)]">{user.username}</span>
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block">
-              <span className="text-[var(--fg-muted)]">Current Password</span>
-              <input
-                required
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
-              />
-            </label>
-            <label className="block">
-              <span className="text-[var(--fg-muted)]">New Password (min 8)</span>
-              <input
-                required
-                minLength={8}
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
-              />
-            </label>
-            <label className="block">
-              <span className="text-[var(--fg-muted)]">Confirm New Password</span>
-              <input
-                required
-                minLength={8}
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="mt-1 w-full px-3 py-2 rounded-lg border bg-[var(--surface-2)] outline-none"
-              />
-            </label>
-          </div>
-          <button
-            type="submit"
-            disabled={busyAction}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-medium disabled:opacity-50"
-          >
-            <KeyRound className="w-3.5 h-3.5" /> Update Password
-          </button>
-        </form>
       )}
 
       <div className="rounded-2xl border bg-[var(--surface)] p-5 space-y-4 card-elevated">
