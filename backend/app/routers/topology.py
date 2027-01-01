@@ -17,7 +17,7 @@ from app.schemas import (
     TopologyViewUpdate,
 )
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.services.topology import build_topology
 
 router = APIRouter(prefix="/topology", tags=["topology"])
@@ -34,7 +34,7 @@ def get_topology(
     return build_topology(db, mode=mode, site_id=site_id, vlan_id=vlan_id, role=role)
 
 
-@router.put("/layout", dependencies=[Depends(require_editor)])
+@router.put("/layout", dependencies=[Depends(get_current_user)])
 def save_topology_layout(payload: TopologyLayoutSave, db: Session = Depends(get_db)) -> dict[str, int]:
     existing_map = {
         row.node_id: row
@@ -68,7 +68,7 @@ def save_topology_layout(payload: TopologyLayoutSave, db: Session = Depends(get_
     return {"saved": len(payload.positions)}
 
 
-@router.delete("/layout", dependencies=[Depends(require_editor)])
+@router.delete("/layout", dependencies=[Depends(get_current_user)])
 def reset_topology_layout(
     mode: TopologyMode = Query(default="physical"),
     scope_key: str = Query(...),
@@ -88,7 +88,7 @@ def reset_topology_layout(
     "/annotations",
     response_model=TopologyAnnotationRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_annotation(payload: TopologyAnnotationCreate, db: Session = Depends(get_db)) -> TopologyAnnotationRead:
     ann = TopologyAnnotation(**payload.model_dump())
@@ -103,7 +103,7 @@ def create_annotation(payload: TopologyAnnotationCreate, db: Session = Depends(g
 @router.put(
     "/annotations/{annotation_id}",
     response_model=TopologyAnnotationRead,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def update_annotation(
     annotation_id: int,
@@ -123,7 +123,7 @@ def update_annotation(
 @router.delete(
     "/annotations/{annotation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_annotation(annotation_id: int, db: Session = Depends(get_db)) -> None:
     ann = db.get(TopologyAnnotation, annotation_id)
@@ -146,7 +146,7 @@ def list_topology_views(db: Session = Depends(get_db)) -> list[TopologyViewRead]
     "/views",
     response_model=TopologyViewRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_topology_view(payload: TopologyViewCreate, db: Session = Depends(get_db)) -> TopologyViewRead:
     existing = db.query(TopologyView).filter(TopologyView.name == payload.name).first()
@@ -161,7 +161,7 @@ def create_topology_view(payload: TopologyViewCreate, db: Session = Depends(get_
     return TopologyViewRead.model_validate(view)
 
 
-@router.put("/views/{view_id}", response_model=TopologyViewRead, dependencies=[Depends(require_editor)])
+@router.put("/views/{view_id}", response_model=TopologyViewRead, dependencies=[Depends(get_current_user)])
 def update_topology_view(
     view_id: int,
     payload: TopologyViewUpdate,
@@ -183,7 +183,7 @@ def update_topology_view(
     return TopologyViewRead.model_validate(view)
 
 
-@router.delete("/views/{view_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/views/{view_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_topology_view(view_id: int, db: Session = Depends(get_db)) -> None:
     view = db.get(TopologyView, view_id)
     if not view:

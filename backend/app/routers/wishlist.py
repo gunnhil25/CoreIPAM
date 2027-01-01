@@ -18,7 +18,7 @@ from app.schemas import (
     WishlistPurchaseResponse,
 )
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.services.ipam import normalize_web_url
 
 router = APIRouter(prefix="/wishlist", tags=["wishlist"])
@@ -34,7 +34,7 @@ def list_wishlist(db: Session = Depends(get_db)) -> list[WishlistItemRead]:
     "",
     response_model=WishlistItemRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_wishlist_item(payload: WishlistItemCreate, db: Session = Depends(get_db)) -> WishlistItemRead:
     role = payload.role.strip() or "Storage"
@@ -62,7 +62,7 @@ def create_wishlist_item(payload: WishlistItemCreate, db: Session = Depends(get_
     return WishlistItemRead.model_validate(item)
 
 
-@router.put("/{item_id}", response_model=WishlistItemRead, dependencies=[Depends(require_editor)])
+@router.put("/{item_id}", response_model=WishlistItemRead, dependencies=[Depends(get_current_user)])
 def update_wishlist_item(
     item_id: int,
     payload: WishlistItemUpdate,
@@ -106,7 +106,7 @@ def update_wishlist_item(
 @router.delete(
     "/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_wishlist_item(item_id: int, db: Session = Depends(get_db)) -> None:
     item = db.get(WishlistItem, item_id)
@@ -122,7 +122,7 @@ def delete_wishlist_item(item_id: int, db: Session = Depends(get_db)) -> None:
     "/{item_id}/purchase",
     response_model=WishlistPurchaseResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def mark_wishlist_purchased(
     item_id: int,

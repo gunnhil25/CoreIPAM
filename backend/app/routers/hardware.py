@@ -25,7 +25,7 @@ from app.schemas import (
     StorageDriveSummary,
 )
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(tags=["hardware"])
 
@@ -253,7 +253,7 @@ def list_hardware_devices(
     return out
 
 
-@router.post("/hardware/reorder", dependencies=[Depends(require_editor)])
+@router.post("/hardware/reorder", dependencies=[Depends(get_current_user)])
 def reorder_hardware_devices(payload: ReorderRequest, db: Session = Depends(get_db)) -> dict[str, bool]:
     for idx, dev_id in enumerate(payload.ordered_ids):
         dev = db.get(Device, dev_id)
@@ -267,7 +267,7 @@ def reorder_hardware_devices(payload: ReorderRequest, db: Session = Depends(get_
     "/devices/{device_id}/components",
     response_model=DeviceComponentRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_component(
     device_id: int,
@@ -323,7 +323,7 @@ def create_component(
 @router.put(
     "/components/{component_id}",
     response_model=DeviceComponentRead,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def update_component(
     component_id: int,
@@ -377,7 +377,7 @@ def update_component(
 @router.delete(
     "/components/{component_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_component(component_id: int, db: Session = Depends(get_db)) -> None:
     comp = db.get(DeviceComponent, component_id)
@@ -389,7 +389,7 @@ def delete_component(component_id: int, db: Session = Depends(get_db)) -> None:
     db.commit()
 
 
-@router.post("/devices/{device_id}/components/reorder", dependencies=[Depends(require_editor)])
+@router.post("/devices/{device_id}/components/reorder", dependencies=[Depends(get_current_user)])
 def reorder_components(
     device_id: int,
     payload: ReorderRequest,

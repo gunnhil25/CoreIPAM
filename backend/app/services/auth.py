@@ -167,10 +167,6 @@ def resolve_workspace_for_request(request: Request, auth_db: Session) -> tuple[s
     return (current_user.workspace_key or "primary", current_user.id)
 
 
-# Temporary alias until Step 2 replaces router imports with get_current_user
-require_editor = get_current_user
-
-
 def require_admin(user: User = Depends(get_current_user)) -> User:
     if user.role != "admin":
         raise HTTPException(

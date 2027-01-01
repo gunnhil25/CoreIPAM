@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Device, Link, VLAN
 from app.schemas import LinkCreate, LinkRead, LinkUpdate
 from app.services.audit import log_change
@@ -68,7 +68,7 @@ def list_links(db: Session = Depends(get_db)) -> list[LinkRead]:
     return [_to_read(lk) for lk in rows]
 
 
-@router.post("", response_model=LinkRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=LinkRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_link(payload: LinkCreate, db: Session = Depends(get_db)) -> LinkRead:
     if payload.source_device_id == payload.target_device_id:
         raise HTTPException(status_code=400, detail="Source and target device cannot be the same device.")
@@ -90,7 +90,7 @@ def create_link(payload: LinkCreate, db: Session = Depends(get_db)) -> LinkRead:
     return _to_read(_load_link(db, lk.id))
 
 
-@router.put("/{link_id}", response_model=LinkRead, dependencies=[Depends(require_editor)])
+@router.put("/{link_id}", response_model=LinkRead, dependencies=[Depends(get_current_user)])
 def update_link(link_id: int, payload: LinkUpdate, db: Session = Depends(get_db)) -> LinkRead:
     lk = db.get(Link, link_id)
     if not lk:
@@ -120,7 +120,7 @@ def update_link(link_id: int, payload: LinkUpdate, db: Session = Depends(get_db)
     return _to_read(_load_link(db, link_id))
 
 
-@router.delete("/{link_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{link_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_link(link_id: int, db: Session = Depends(get_db)) -> None:
     lk = db.get(Link, link_id)
     if not lk:

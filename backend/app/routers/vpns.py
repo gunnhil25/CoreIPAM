@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Device, VPN
 from app.schemas import VPNCreate, VPNRead, VPNUpdate
 from app.services.audit import log_change
@@ -35,7 +35,7 @@ def list_vpns(db: Session = Depends(get_db)) -> list[VPNRead]:
     return [_to_read(v) for v in rows]
 
 
-@router.post("", response_model=VPNRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=VPNRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_vpn(payload: VPNCreate, db: Session = Depends(get_db)) -> VPNRead:
     if payload.gateway_device_id is not None and not db.get(Device, payload.gateway_device_id):
         raise HTTPException(status_code=404, detail="Gateway device not found.")
@@ -55,7 +55,7 @@ def create_vpn(payload: VPNCreate, db: Session = Depends(get_db)) -> VPNRead:
     return _to_read(v)
 
 
-@router.put("/{vpn_id}", response_model=VPNRead, dependencies=[Depends(require_editor)])
+@router.put("/{vpn_id}", response_model=VPNRead, dependencies=[Depends(get_current_user)])
 def update_vpn(vpn_id: int, payload: VPNUpdate, db: Session = Depends(get_db)) -> VPNRead:
     v = db.get(VPN, vpn_id)
     if not v:
@@ -81,7 +81,7 @@ def update_vpn(vpn_id: int, payload: VPNUpdate, db: Session = Depends(get_db)) -
     return _to_read(v)
 
 
-@router.delete("/{vpn_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{vpn_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_vpn(vpn_id: int, db: Session = Depends(get_db)) -> None:
     v = db.get(VPN, vpn_id)
     if not v:

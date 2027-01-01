@@ -5,6 +5,7 @@ import io
 import ipaddress
 import json
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -14,8 +15,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
+from app.database import dispose_engine_for_path, resolve_workspace_db_path
 from app.models import (
     AppSetting,
+    AuditLog,
     CustomFieldDef,
     Device,
     DeviceComponent,
@@ -44,18 +47,29 @@ from app.services.audit import log_change
 from app.services.ipam import compute_subnet_read, make_ip_sort_key, normalize_web_url
 
 SAFE_FILENAME_RE = re.compile(r"^[a-zA-Z0-9._-]+\.json$")
+SAFE_WORKSPACE_KEY_RE = re.compile(r"^user_[0-9]+$")
 
 
-def _backup_dir() -> Path:
-    d = Path(settings.db_path).resolve().parent / "backups"
+def _validate_ws_key(workspace_key: str | None) -> str:
+    if not workspace_key or workspace_key == "primary":
+        return "primary"
+    if not SAFE_WORKSPACE_KEY_RE.match(workspace_key):
+        raise HTTPException(status_code=400, detail="Invalid workspace key.")
+    return workspace_key
+
+
+def _backup_dir(workspace_key: str | None = "primary") -> Path:
+    ws_key = _validate_ws_key(workspace_key)
+    base = Path(settings.db_path).resolve().parent / "backups"
+    d = base if ws_key == "primary" else (base / ws_key)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-def _safe_snapshot_path(filename: str) -> Path:
+def _safe_snapshot_path(filename: str, workspace_key: str | None = "primary") -> Path:
     if not SAFE_FILENAME_RE.match(filename):
         raise HTTPException(status_code=400, detail="Invalid snapshot filename.")
-    root = _backup_dir().resolve()
+    root = _backup_dir(workspace_key).resolve()
     target = (root / filename).resolve()
     if root not in target.parents:
         raise HTTPException(status_code=400, detail="Invalid snapshot path.")
@@ -372,7 +386,10 @@ def export_backup(db: Session) -> dict[str, Any]:
         }
         for fd in db.query(CustomFieldDef).order_by(CustomFieldDef.id).all()
     ]
-    app_settings = [{"key": a.key, "value": a.value} for a in db.query(AppSetting).all()]
+    app_settings = [
+        {"key": a.key, "value": a.value}
+        for a in db.query(AppSetting).filter(~AppSetting.key.startswith("_system.")).all()
+    ]
 
     return {
         "schema_version": "coreipam-v1",
@@ -800,11 +817,14 @@ def _import_backup_inner(db: Session, data: dict[str, list[dict[str, Any]]]) -> 
 
     if "app_settings" in data and data["app_settings"]:
         for a in data["app_settings"]:
-            existing = db.get(AppSetting, a["key"])
+            key = str(a.get("key", "")).strip()
+            if not key or key.startswith("_system."):
+                continue
+            existing = db.get(AppSetting, key)
             if existing:
                 existing.value = str(a["value"])
             else:
-                db.add(AppSetting(key=a["key"], value=str(a["value"])))
+                db.add(AppSetting(key=key, value=str(a["value"])))
 
     log_change(db, "import", "backup", None, "Restored database from JSON backup")
     db.commit()
@@ -962,8 +982,8 @@ def _meta_path_for(snapshot_path: Path) -> Path:
     return snapshot_path.with_name(f"{snapshot_path.name}.meta")
 
 
-def list_snapshots() -> list[dict[str, Any]]:
-    root = _backup_dir()
+def list_snapshots(workspace_key: str | None = "primary") -> list[dict[str, Any]]:
+    root = _backup_dir(workspace_key)
     items: list[tuple[float, Path, Any]] = []
     for p in root.glob("*.json"):
         try:
@@ -1009,16 +1029,17 @@ def list_snapshots() -> list[dict[str, Any]]:
     return out
 
 
-def create_snapshot(db: Session) -> dict[str, Any]:
+def create_snapshot(db: Session, workspace_key: str | None = None) -> dict[str, Any]:
+    effective_ws = workspace_key if workspace_key is not None else db.info.get("workspace_key", "primary")
     payload = export_backup(db)
     content = json.dumps(payload, indent=2)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
     filename = f"coreipam-snapshot-{stamp}.json"
-    target = _safe_snapshot_path(filename)
+    target = _safe_snapshot_path(filename, effective_ws)
     counter = 1
     while target.exists():
         filename = f"coreipam-snapshot-{stamp}-{counter}.json"
-        target = _safe_snapshot_path(filename)
+        target = _safe_snapshot_path(filename, effective_ws)
         counter += 1
     target.write_text(content, encoding="utf-8")
     data = payload["data"]
@@ -1037,15 +1058,16 @@ def create_snapshot(db: Session) -> dict[str, Any]:
     return entry
 
 
-def read_snapshot(filename: str) -> str:
-    target = _safe_snapshot_path(filename)
+def read_snapshot(filename: str, workspace_key: str | None = "primary") -> str:
+    target = _safe_snapshot_path(filename, workspace_key)
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Snapshot not found.")
     return target.read_text(encoding="utf-8")
 
 
-def restore_snapshot(db: Session, filename: str) -> dict[str, int]:
-    raw_text = read_snapshot(filename)
+def restore_snapshot(db: Session, filename: str, workspace_key: str | None = None) -> dict[str, int]:
+    effective_ws = workspace_key if workspace_key is not None else db.info.get("workspace_key", "primary")
+    raw_text = read_snapshot(filename, effective_ws)
     try:
         parsed = json.loads(raw_text)
         data = parsed.get("data")
@@ -1056,8 +1078,8 @@ def restore_snapshot(db: Session, filename: str) -> dict[str, int]:
     return import_backup(db, data)
 
 
-def delete_snapshot(filename: str) -> None:
-    target = _safe_snapshot_path(filename)
+def delete_snapshot(filename: str, workspace_key: str | None = "primary") -> None:
+    target = _safe_snapshot_path(filename, workspace_key)
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Snapshot not found.")
     target.unlink()
@@ -1067,3 +1089,81 @@ def delete_snapshot(filename: str) -> None:
             meta_file.unlink()
         except OSError:
             pass
+
+
+def wipe_workspace_data(db: Session, clear_audit: bool = False) -> None:
+    db.query(SmartSnapshot).delete()
+    db.query(StorageDrive).delete()
+    db.query(TransactionSubitem).delete()
+    db.query(Transaction).delete()
+    db.query(DeviceComponent).delete()
+    db.query(WishlistItem).delete()
+    db.execute(link_tagged_vlans.delete())
+    db.execute(wireless_ssid_aps.delete())
+    db.query(TopologyView).delete()
+    db.query(TopologyAnnotation).delete()
+    db.query(TopologyLayout).delete()
+    db.query(VPN).delete()
+    db.query(WirelessSSID).delete()
+    db.query(Link).delete()
+    db.query(Device).update({Device.primary_ip_id: None})
+    db.query(IPAddress).delete()
+    db.query(Device).delete()
+    db.query(Subnet).delete()
+    db.query(VLAN).delete()
+    db.query(Rack).delete()
+    db.query(Site).delete()
+    db.query(CustomFieldDef).delete()
+    if clear_audit:
+        db.query(AuditLog).delete()
+    db.flush()
+
+
+def reset_workspace(
+    db: Session,
+    mode: Literal["clean", "demo"] = "clean",
+    create_pre_snapshot: bool = True,
+) -> dict[str, Any]:
+    from app.services.seed import seed_homelab_data
+
+    snap_name: str | None = None
+    has_data = (
+        db.query(Site).count() > 0
+        or db.query(Device).count() > 0
+        or db.query(Transaction).count() > 0
+        or db.query(StorageDrive).count() > 0
+        or db.query(WishlistItem).count() > 0
+    )
+    if create_pre_snapshot and has_data:
+        snap = create_snapshot(db, db.info.get("workspace_key", "primary"))
+        snap_name = str(snap["filename"])
+
+    wipe_workspace_data(db, clear_audit=False)
+    if mode == "demo":
+        seed_homelab_data(db)
+    else:
+        log_change(db, "reset", "system", None, "Reset workspace to empty state")
+        db.commit()
+    return {"status": "ok", "mode": mode, "pre_reset_snapshot": snap_name}
+
+
+def delete_workspace_storage(workspace_key: str, auth_db: Session | None = None) -> None:
+    ws_key = _validate_ws_key(workspace_key)
+    if ws_key == "primary":
+        if auth_db is not None:
+            wipe_workspace_data(auth_db, clear_audit=True)
+            auth_db.commit()
+        return
+
+    db_path = resolve_workspace_db_path(ws_key)
+    dispose_engine_for_path(db_path)
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(f"{db_path}{suffix}")
+        if candidate.exists():
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+    backup_subdir = Path(settings.db_path).resolve().parent / "backups" / ws_key
+    if backup_subdir.exists():
+        shutil.rmtree(backup_subdir, ignore_errors=True)

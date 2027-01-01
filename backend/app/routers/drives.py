@@ -17,7 +17,7 @@ from app.schemas import (
     StorageDriveUpdate,
 )
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.services.smart_parser import parse_smart_data_candidates, select_best_smart_candidate
 
 router = APIRouter(prefix="/drives", tags=["drives"])
@@ -146,7 +146,7 @@ def inspect_smart_payload(payload: SmartInspectRequest, db: Session = Depends(ge
 @router.delete(
     "/smart/{snapshot_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_smart_snapshot(snapshot_id: int, db: Session = Depends(get_db)) -> None:
     snap = db.get(SmartSnapshot, snapshot_id)
@@ -160,7 +160,7 @@ def delete_smart_snapshot(snapshot_id: int, db: Session = Depends(get_db)) -> No
     "",
     response_model=StorageDriveRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_drive(payload: StorageDriveCreate, db: Session = Depends(get_db)) -> StorageDriveRead:
     if payload.device_id is not None and not db.get(Device, payload.device_id):
@@ -201,7 +201,7 @@ def create_drive(payload: StorageDriveCreate, db: Session = Depends(get_db)) -> 
     return _load_drive_read(db, drive.id)
 
 
-@router.put("/{drive_id}", response_model=StorageDriveRead, dependencies=[Depends(require_editor)])
+@router.put("/{drive_id}", response_model=StorageDriveRead, dependencies=[Depends(get_current_user)])
 def update_drive(
     drive_id: int,
     payload: StorageDriveUpdate,
@@ -261,7 +261,7 @@ def update_drive(
 @router.delete(
     "/{drive_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_drive(drive_id: int, db: Session = Depends(get_db)) -> None:
     drive = db.get(StorageDrive, drive_id)
@@ -290,7 +290,7 @@ def list_drive_smart(drive_id: int, db: Session = Depends(get_db)) -> list[Smart
     "/{drive_id}/smart",
     response_model=SmartSnapshotRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def import_drive_smart(
     drive_id: int,

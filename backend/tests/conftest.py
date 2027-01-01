@@ -18,28 +18,17 @@ def anon_client(tmp_path: Path):
     os.environ["COREIPAM_DB_PATH"] = str(db_file)
 
     from app.config import settings
-    from app.database import get_db, make_engine
-    from sqlalchemy.orm import sessionmaker
+    from app.database import dispose_all_engines
 
+    dispose_all_engines()
     settings.db_path = str(db_file)
     settings.auth_enabled = True
-    test_engine = make_engine(str(db_file))
-    TestingSession = sessionmaker(bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
 
     from app.main import app
 
-    def override_get_db():
-        db = TestingSession()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as tc:
         yield tc
-    app.dependency_overrides.clear()
-    test_engine.dispose()
+    dispose_all_engines()
 
 
 @pytest.fixture()

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Device, IPAddress, Subnet
 from app.schemas import IPAddressCreate, IPAddressRead, IPAddressUpdate
 from app.services.audit import log_change
@@ -66,7 +66,7 @@ def list_ips(
     return [_to_read(ip) for ip in q.order_by(IPAddress.ip_sort_key, IPAddress.id).all()]
 
 
-@router.post("", response_model=IPAddressRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=IPAddressRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_ip(payload: IPAddressCreate, db: Session = Depends(get_db)) -> IPAddressRead:
     subnet = db.get(Subnet, payload.subnet_id)
     if not subnet:
@@ -91,7 +91,7 @@ def create_ip(payload: IPAddressCreate, db: Session = Depends(get_db)) -> IPAddr
     return _to_read(_load_ip(db, rec.id))
 
 
-@router.put("/{ip_id}", response_model=IPAddressRead, dependencies=[Depends(require_editor)])
+@router.put("/{ip_id}", response_model=IPAddressRead, dependencies=[Depends(get_current_user)])
 def update_ip(ip_id: int, payload: IPAddressUpdate, db: Session = Depends(get_db)) -> IPAddressRead:
     rec = db.get(IPAddress, ip_id)
     if not rec:
@@ -131,7 +131,7 @@ def update_ip(ip_id: int, payload: IPAddressUpdate, db: Session = Depends(get_db
     return _to_read(_load_ip(db, ip_id))
 
 
-@router.delete("/{ip_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{ip_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_ip(ip_id: int, db: Session = Depends(get_db)) -> None:
     rec = db.get(IPAddress, ip_id)
     if not rec:

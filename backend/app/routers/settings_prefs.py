@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models import AppSetting, CustomFieldDef
 from app.schemas import CustomFieldDefCreate, CustomFieldDefRead, CustomFieldDefUpdate
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(tags=["settings"])
 
@@ -21,7 +21,7 @@ DEFAULT_APP_SETTINGS: dict[str, str] = {
 
 def get_app_settings_map(db: Session) -> dict[str, str]:
     merged = dict(DEFAULT_APP_SETTINGS)
-    for row in db.query(AppSetting).all():
+    for row in db.query(AppSetting).filter(~AppSetting.key.startswith("_system.")).all():
         merged[row.key] = row.value
     return merged
 
@@ -31,11 +31,11 @@ def read_settings(db: Session = Depends(get_db)) -> dict[str, str]:
     return get_app_settings_map(db)
 
 
-@router.put("/settings", response_model=dict[str, str], dependencies=[Depends(require_editor)])
+@router.put("/settings", response_model=dict[str, str], dependencies=[Depends(get_current_user)])
 def update_settings(payload: dict[str, str | int | float | bool], db: Session = Depends(get_db)) -> dict[str, str]:
     for key, val in payload.items():
         clean_key = key.strip()
-        if not clean_key or len(clean_key) > 64:
+        if not clean_key or len(clean_key) > 64 or clean_key.startswith("_system."):
             continue
         str_val = str(val).lower() if isinstance(val, bool) else str(val)
         existing = db.get(AppSetting, clean_key)
@@ -63,7 +63,7 @@ def list_field_defs(
     "/field-defs",
     response_model=CustomFieldDefRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_field_def(payload: CustomFieldDefCreate, db: Session = Depends(get_db)) -> CustomFieldDefRead:
     name = payload.field_name.strip()
@@ -97,7 +97,7 @@ def create_field_def(payload: CustomFieldDefCreate, db: Session = Depends(get_db
     return CustomFieldDefRead.model_validate(item)
 
 
-@router.put("/field-defs/{def_id}", response_model=CustomFieldDefRead, dependencies=[Depends(require_editor)])
+@router.put("/field-defs/{def_id}", response_model=CustomFieldDefRead, dependencies=[Depends(get_current_user)])
 def update_field_def(
     def_id: int,
     payload: CustomFieldDefUpdate,
@@ -124,7 +124,7 @@ def update_field_def(
 @router.delete(
     "/field-defs/{def_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_field_def(def_id: int, db: Session = Depends(get_db)) -> None:
     item = db.get(CustomFieldDef, def_id)

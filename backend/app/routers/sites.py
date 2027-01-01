@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models import Device, Rack, Site, Subnet, VLAN
 from app.schemas import SiteCreate, SiteRead, SiteUpdate
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/sites", tags=["sites"])
 
@@ -61,7 +61,7 @@ def list_sites(db: Session = Depends(get_db)) -> list[SiteRead]:
     ]
 
 
-@router.post("", response_model=SiteRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=SiteRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_site(payload: SiteCreate, db: Session = Depends(get_db)) -> SiteRead:
     cleaned_name = payload.name.strip()
     if not cleaned_name:
@@ -79,7 +79,7 @@ def create_site(payload: SiteCreate, db: Session = Depends(get_db)) -> SiteRead:
     return _to_read(db, site)
 
 
-@router.put("/{site_id}", response_model=SiteRead, dependencies=[Depends(require_editor)])
+@router.put("/{site_id}", response_model=SiteRead, dependencies=[Depends(get_current_user)])
 def update_site(site_id: int, payload: SiteUpdate, db: Session = Depends(get_db)) -> SiteRead:
     site = db.get(Site, site_id)
     if not site:
@@ -100,7 +100,7 @@ def update_site(site_id: int, payload: SiteUpdate, db: Session = Depends(get_db)
     return _to_read(db, site)
 
 
-@router.delete("/{site_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{site_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_site(site_id: int, db: Session = Depends(get_db)) -> None:
     site = db.get(Site, site_id)
     if not site:

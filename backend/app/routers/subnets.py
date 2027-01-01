@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import IPAddress, Site, Subnet, VLAN
 from app.schemas import SubnetCreate, SubnetGridResponse, SubnetRead, SubnetUpdate
 from app.services.audit import log_change
@@ -56,7 +56,7 @@ def get_subnet_grid(subnet_id: int, page: int = Query(default=0, ge=0), db: Sess
     return build_subnet_grid(_load_subnet(db, subnet_id), page=page)
 
 
-@router.post("", response_model=SubnetRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=SubnetRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_subnet(payload: SubnetCreate, db: Session = Depends(get_db)) -> SubnetRead:
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
@@ -88,7 +88,7 @@ def create_subnet(payload: SubnetCreate, db: Session = Depends(get_db)) -> Subne
     return compute_subnet_read(_load_subnet(db, s.id))
 
 
-@router.put("/{subnet_id}", response_model=SubnetRead, dependencies=[Depends(require_editor)])
+@router.put("/{subnet_id}", response_model=SubnetRead, dependencies=[Depends(get_current_user)])
 def update_subnet(subnet_id: int, payload: SubnetUpdate, db: Session = Depends(get_db)) -> SubnetRead:
     s = db.query(Subnet).options(joinedload(Subnet.ip_addresses)).filter(Subnet.id == subnet_id).first()
     if not s:
@@ -140,7 +140,7 @@ def update_subnet(subnet_id: int, payload: SubnetUpdate, db: Session = Depends(g
     return compute_subnet_read(_load_subnet(db, subnet_id))
 
 
-@router.delete("/{subnet_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{subnet_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_subnet(subnet_id: int, db: Session = Depends(get_db)) -> None:
     s = db.get(Subnet, subnet_id)
     if not s:

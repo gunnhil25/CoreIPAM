@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Device, Site, VLAN, WirelessSSID
 from app.schemas import WirelessCreate, WirelessRead, WirelessUpdate
 from app.services.audit import log_change
@@ -80,7 +80,7 @@ def _validate_wireless_refs(
     return aps
 
 
-@router.post("", response_model=WirelessRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=WirelessRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_wireless(payload: WirelessCreate, db: Session = Depends(get_db)) -> WirelessRead:
     aps = _validate_wireless_refs(db, payload.site_id, payload.vlan_id, payload.ap_device_ids)
     data = payload.model_dump(exclude={"ap_device_ids"})
@@ -99,7 +99,7 @@ def create_wireless(payload: WirelessCreate, db: Session = Depends(get_db)) -> W
     return _to_read(_load(db, w.id))
 
 
-@router.put("/{ssid_id}", response_model=WirelessRead, dependencies=[Depends(require_editor)])
+@router.put("/{ssid_id}", response_model=WirelessRead, dependencies=[Depends(get_current_user)])
 def update_wireless(ssid_id: int, payload: WirelessUpdate, db: Session = Depends(get_db)) -> WirelessRead:
     w = db.query(WirelessSSID).options(joinedload(WirelessSSID.broadcasting_aps)).filter(WirelessSSID.id == ssid_id).first()
     if not w:
@@ -126,7 +126,7 @@ def update_wireless(ssid_id: int, payload: WirelessUpdate, db: Session = Depends
     return _to_read(_load(db, ssid_id))
 
 
-@router.delete("/{ssid_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{ssid_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_wireless(ssid_id: int, db: Session = Depends(get_db)) -> None:
     w = db.get(WirelessSSID, ssid_id)
     if not w:

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Site, VLAN, WirelessSSID
 from app.schemas import VLANCreate, VLANRead, VLANUpdate
 from app.services.audit import log_change
@@ -34,7 +34,7 @@ def list_vlans(site_id: int | None = Query(default=None), db: Session = Depends(
     return [_to_read(v) for v in q.order_by(VLAN.vlan_id).all()]
 
 
-@router.post("", response_model=VLANRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=VLANRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_vlan(payload: VLANCreate, db: Session = Depends(get_db)) -> VLANRead:
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
@@ -50,7 +50,7 @@ def create_vlan(payload: VLANCreate, db: Session = Depends(get_db)) -> VLANRead:
     return _to_read(v)
 
 
-@router.put("/{vlan_pk}", response_model=VLANRead, dependencies=[Depends(require_editor)])
+@router.put("/{vlan_pk}", response_model=VLANRead, dependencies=[Depends(get_current_user)])
 def update_vlan(vlan_pk: int, payload: VLANUpdate, db: Session = Depends(get_db)) -> VLANRead:
     v = db.query(VLAN).options(joinedload(VLAN.subnets)).filter(VLAN.id == vlan_pk).first()
     if not v:
@@ -78,7 +78,7 @@ def update_vlan(vlan_pk: int, payload: VLANUpdate, db: Session = Depends(get_db)
     return _to_read(v)
 
 
-@router.delete("/{vlan_pk}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{vlan_pk}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_vlan(vlan_pk: int, db: Session = Depends(get_db)) -> None:
     v = db.get(VLAN, vlan_pk)
     if not v:

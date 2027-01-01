@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database import get_db
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 from app.models import Device, DeviceComponent, DeviceRoleOption, IPAddress, Site, StorageDrive, Transaction
 from app.routers.options import ensure_option_item
 from app.schemas import (
@@ -130,7 +130,7 @@ def list_device_roles(db: Session = Depends(get_db)) -> list[DeviceRoleOptionRea
     "/roles",
     response_model=DeviceRoleOptionRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_device_role(payload: DeviceRoleOptionCreate, db: Session = Depends(get_db)) -> DeviceRoleOptionRead:
     cleaned = payload.name.strip()
@@ -148,7 +148,7 @@ def create_device_role(payload: DeviceRoleOptionCreate, db: Session = Depends(ge
     return DeviceRoleOptionRead.model_validate(role_opt)
 
 
-@router.put("/roles/{role_id}", response_model=DeviceRoleOptionRead, dependencies=[Depends(require_editor)])
+@router.put("/roles/{role_id}", response_model=DeviceRoleOptionRead, dependencies=[Depends(get_current_user)])
 def update_device_role(
     role_id: int,
     payload: DeviceRoleOptionUpdate,
@@ -174,7 +174,7 @@ def update_device_role(
     return DeviceRoleOptionRead.model_validate(role_opt)
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_device_role(role_id: int, db: Session = Depends(get_db)) -> None:
     role_opt = db.get(DeviceRoleOption, role_id)
     if not role_opt:
@@ -275,7 +275,7 @@ def list_devices(
     ]
 
 
-@router.post("", response_model=DeviceRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=DeviceRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> DeviceRead:
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
@@ -311,7 +311,7 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)) -> Devic
     return _to_read(db, _load_device(db, d.id))
 
 
-@router.put("/{device_id}", response_model=DeviceRead, dependencies=[Depends(require_editor)])
+@router.put("/{device_id}", response_model=DeviceRead, dependencies=[Depends(get_current_user)])
 def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(get_db)) -> DeviceRead:
     d = db.get(Device, device_id)
     if not d:
@@ -365,7 +365,7 @@ def update_device(device_id: int, payload: DeviceUpdate, db: Session = Depends(g
     return _to_read(db, _load_device(db, device_id))
 
 
-@router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_device(device_id: int, db: Session = Depends(get_db)) -> None:
     d = db.get(Device, device_id)
     if not d:

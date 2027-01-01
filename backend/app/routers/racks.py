@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models import Device, Rack, Site
 from app.schemas import DeviceRead, RackCreate, RackRead, RackUpdate
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/racks", tags=["racks"])
 
@@ -41,7 +41,7 @@ def list_racks(site_id: int | None = Query(default=None), db: Session = Depends(
     return [_to_read(r) for r in q.order_by(Rack.name).all()]
 
 
-@router.post("", response_model=RackRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_editor)])
+@router.post("", response_model=RackRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(get_current_user)])
 def create_rack(payload: RackCreate, db: Session = Depends(get_db)) -> RackRead:
     if not db.get(Site, payload.site_id):
         raise HTTPException(status_code=404, detail="Site not found.")
@@ -62,7 +62,7 @@ def create_rack(payload: RackCreate, db: Session = Depends(get_db)) -> RackRead:
     return _to_read(rack)
 
 
-@router.put("/{rack_id}", response_model=RackRead, dependencies=[Depends(require_editor)])
+@router.put("/{rack_id}", response_model=RackRead, dependencies=[Depends(get_current_user)])
 def update_rack(rack_id: int, payload: RackUpdate, db: Session = Depends(get_db)) -> RackRead:
     rack = db.query(Rack).options(selectinload(Rack.devices)).filter(Rack.id == rack_id).first()
     if not rack:
@@ -185,7 +185,7 @@ def get_rack_elevation(rack_id: int, db: Session = Depends(get_db)) -> dict:
     return {"rack": _to_read(rack).model_dump(), "devices": mounted, "unmounted_devices": unmounted}
 
 
-@router.delete("/{rack_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{rack_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_rack(rack_id: int, db: Session = Depends(get_db)) -> None:
     rack = db.get(Rack, rack_id)
     if not rack:

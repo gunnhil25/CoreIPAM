@@ -18,7 +18,7 @@ from app.schemas import (
     TransactionUpdate,
 )
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -175,7 +175,7 @@ def list_transactions(db: Session = Depends(get_db)) -> list[TransactionRead]:
 
 
 # Static / subitem routes MUST precede /{tx_id}
-@router.post("/reorder", dependencies=[Depends(require_editor)])
+@router.post("/reorder", dependencies=[Depends(get_current_user)])
 def reorder_transactions(payload: ReorderRequest, db: Session = Depends(get_db)) -> dict[str, bool]:
     for idx, tx_id in enumerate(payload.ordered_ids):
         tx = db.get(Transaction, tx_id)
@@ -185,7 +185,7 @@ def reorder_transactions(payload: ReorderRequest, db: Session = Depends(get_db))
     return {"ok": True}
 
 
-@router.put("/subitems/{sub_id}", response_model=TransactionSubitemRead, dependencies=[Depends(require_editor)])
+@router.put("/subitems/{sub_id}", response_model=TransactionSubitemRead, dependencies=[Depends(get_current_user)])
 def update_subitem(
     sub_id: int,
     payload: TransactionSubitemUpdate,
@@ -226,7 +226,7 @@ def update_subitem(
 @router.delete(
     "/subitems/{sub_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_subitem(sub_id: int, db: Session = Depends(get_db)) -> None:
     sub = db.get(TransactionSubitem, sub_id)
@@ -240,7 +240,7 @@ def delete_subitem(sub_id: int, db: Session = Depends(get_db)) -> None:
     "/{tx_id}/subitems",
     response_model=TransactionSubitemRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_subitem(
     tx_id: int,
@@ -282,7 +282,7 @@ def create_subitem(
     "",
     response_model=TransactionRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_transaction(payload: TransactionCreate, db: Session = Depends(get_db)) -> TransactionRead:
     dev_id, comp_id = _resolve_device_and_component(db, payload.linked_device_id, payload.linked_component_id)
@@ -340,7 +340,7 @@ def create_transaction(payload: TransactionCreate, db: Session = Depends(get_db)
     return _load_tx_read(db, tx.id)
 
 
-@router.put("/{tx_id}", response_model=TransactionRead, dependencies=[Depends(require_editor)])
+@router.put("/{tx_id}", response_model=TransactionRead, dependencies=[Depends(get_current_user)])
 def update_transaction(
     tx_id: int,
     payload: TransactionUpdate,
@@ -436,7 +436,7 @@ def update_transaction(
 @router.delete(
     "/{tx_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def delete_transaction(tx_id: int, db: Session = Depends(get_db)) -> None:
     tx = db.get(Transaction, tx_id)

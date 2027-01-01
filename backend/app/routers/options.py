@@ -18,7 +18,7 @@ from app.models import (
 )
 from app.schemas import OptionCategory, OptionItemCreate, OptionItemRead, OptionItemUpdate
 from app.services.audit import log_change
-from app.services.auth import get_current_user, require_editor
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/options", tags=["options"])
 
@@ -54,7 +54,7 @@ def list_options(
     "",
     response_model=OptionItemRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_editor)],
+    dependencies=[Depends(get_current_user)],
 )
 def create_option(payload: OptionItemCreate, db: Session = Depends(get_db)) -> OptionItemRead:
     cleaned = payload.name.strip()
@@ -83,7 +83,7 @@ def create_option(payload: OptionItemCreate, db: Session = Depends(get_db)) -> O
     return OptionItemRead.model_validate(item)
 
 
-@router.put("/{option_id}", response_model=OptionItemRead, dependencies=[Depends(require_editor)])
+@router.put("/{option_id}", response_model=OptionItemRead, dependencies=[Depends(get_current_user)])
 def update_option(
     option_id: int,
     payload: OptionItemUpdate,
@@ -148,7 +148,7 @@ def update_option(
     return OptionItemRead.model_validate(item)
 
 
-@router.delete("/{option_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_editor)])
+@router.delete("/{option_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(get_current_user)])
 def delete_option(option_id: int, db: Session = Depends(get_db)) -> None:
     item = db.get(OptionItem, option_id)
     if not item:

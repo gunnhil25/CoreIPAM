@@ -157,7 +157,11 @@ def test_seed_topology_search_and_backup_roundtrip(client):
 def test_auth_setup_login_and_rbac(anon_client):
     # Unauthenticated access to protected endpoints rejected
     assert anon_client.get("/api/v1/dashboard").status_code == 401
-    assert anon_client.get("/api/v1/auth/status").json() == {"auth_enabled": True, "needs_setup": True}
+    assert anon_client.get("/api/v1/auth/status").json() == {
+        "auth_enabled": True,
+        "needs_setup": True,
+        "allow_registration": False,
+    }
 
     # First-run setup creates admin
     setup = anon_client.post(
@@ -166,11 +170,18 @@ def test_auth_setup_login_and_rbac(anon_client):
     )
     assert setup.status_code == 201
     admin_token = setup.json()["access_token"]
-    assert anon_client.get("/api/v1/auth/status").json() == {"auth_enabled": True, "needs_setup": False}
+    assert anon_client.get("/api/v1/auth/status").json() == {
+        "auth_enabled": True,
+        "needs_setup": False,
+        "allow_registration": False,
+    }
 
     # Second setup attempt rejected
     setup2 = anon_client.post("/api/v1/auth/setup", json={"username": "hacker", "password": "StrongPassword1!"})
     assert setup2.status_code == 403
+
+    # Self-registration disabled by default
+    assert anon_client.post("/api/v1/auth/register", json={"username": "selfreg", "password": "SelfPassword1!"}).status_code == 403
 
     # Wrong password rejected
     assert anon_client.post("/api/v1/auth/login", json={"username": "rootadmin", "password": "wrong"}).status_code == 401
@@ -181,52 +192,126 @@ def test_auth_setup_login_and_rbac(anon_client):
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
     assert anon_client.get("/api/v1/auth/me", headers=admin_headers).json()["username"] == "rootadmin"
 
-    # Change password
+    # Self-service profile update
+    prof = anon_client.put(
+        "/api/v1/auth/me",
+        json={"full_name": "Root Super Admin", "email": "root@home.lan"},
+        headers=admin_headers,
+    )
+    assert prof.status_code == 200
+    assert prof.json()["full_name"] == "Root Super Admin"
+    assert prof.json()["email"] == "root@home.lan"
+
+    # Change password rotates session_version and returns fresh token
     cp = anon_client.post(
         "/api/v1/auth/change-password",
         json={"current_password": "StrongPassword1!", "new_password": "NewPassword456!"},
         headers=admin_headers,
     )
     assert cp.status_code == 200
+    old_admin_headers = admin_headers
+    assert anon_client.get("/api/v1/auth/me", headers=old_admin_headers).status_code == 401
+    admin_token = cp.json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    assert anon_client.get("/api/v1/auth/me", headers=admin_headers).status_code == 200
     assert anon_client.post("/api/v1/auth/login", json={"username": "rootadmin", "password": "NewPassword456!"}).status_code == 200
 
-    # Admin creates viewer & editor
-    viewer = anon_client.post(
+    # Admin creates isolated standard user
+    user1 = anon_client.post(
         "/api/v1/users",
-        json={"username": "viewer1", "password": "ViewerPassword1!", "role": "viewer"},
+        json={"username": "alice", "password": "AlicePassword1!", "role": "user"},
         headers=admin_headers,
     )
-    assert viewer.status_code == 201
-    viewer_id = viewer.json()["id"]
+    assert user1.status_code == 201
+    alice_id = user1.json()["id"]
+    assert user1.json()["role"] == "user"
+    assert user1.json()["workspace_key"] == f"user_{alice_id}"
 
-    editor = anon_client.post(
-        "/api/v1/users",
-        json={"username": "editor1", "password": "EditorPassword1!", "role": "editor"},
-        headers=admin_headers,
-    )
-    assert editor.status_code == 201
+    a_token = anon_client.post("/api/v1/auth/login", json={"username": "alice", "password": "AlicePassword1!"}).json()["access_token"]
+    a_headers = {"Authorization": f"Bearer {a_token}"}
 
-    v_token = anon_client.post("/api/v1/auth/login", json={"username": "viewer1", "password": "ViewerPassword1!"}).json()["access_token"]
-    e_token = anon_client.post("/api/v1/auth/login", json={"username": "editor1", "password": "EditorPassword1!"}).json()["access_token"]
-    v_headers = {"Authorization": f"Bearer {v_token}"}
-    e_headers = {"Authorization": f"Bearer {e_token}"}
+    # Standard user has full write access inside their own workspace, but cannot manage users
+    assert anon_client.post("/api/v1/sites", json={"name": "Home Lab"}, headers=admin_headers).status_code == 201
+    # Exact same site name allowed in Alice's isolated workspace!
+    assert anon_client.post("/api/v1/sites", json={"name": "Home Lab"}, headers=a_headers).status_code == 201
+    assert anon_client.post("/api/v1/sites", json={"name": "Alice Garage"}, headers=a_headers).status_code == 201
+    assert anon_client.get("/api/v1/users", headers=a_headers).status_code == 403
 
-    # Viewer can read but cannot write
-    assert anon_client.get("/api/v1/sites", headers=v_headers).status_code == 200
-    assert anon_client.post("/api/v1/sites", json={"name": "Nope"}, headers=v_headers).status_code == 403
+    # Verify strict data isolation
+    admin_sites = [s["name"] for s in anon_client.get("/api/v1/sites", headers=admin_headers).json()]
+    alice_sites = [s["name"] for s in anon_client.get("/api/v1/sites", headers=a_headers).json()]
+    assert admin_sites == ["Home Lab"]
+    assert sorted(alice_sites) == ["Alice Garage", "Home Lab"]
 
-    # Editor can write sites but cannot manage users
-    assert anon_client.post("/api/v1/sites", json={"name": "Editor Site"}, headers=e_headers).status_code == 201
-    assert anon_client.get("/api/v1/users", headers=e_headers).status_code == 403
+    # Non-admin cannot impersonate another workspace
+    assert anon_client.get("/api/v1/sites", headers={**a_headers, "X-Workspace-User-Id": str(setup.json()["user"]["id"])}).status_code == 403
+
+    # Admin Workspace Switcher can inspect & mutate Alice's workspace
+    ws_headers = {**admin_headers, "X-Workspace-User-Id": str(alice_id)}
+    ws_sites = [s["name"] for s in anon_client.get("/api/v1/sites", headers=ws_headers).json()]
+    assert sorted(ws_sites) == ["Alice Garage", "Home Lab"]
+    assert anon_client.post("/api/v1/sites", json={"name": "Admin Added"}, headers=ws_headers).status_code == 201
+    assert anon_client.get("/api/v1/dashboard", headers=admin_headers).json()["total_sites"] == 1
+    assert anon_client.get("/api/v1/dashboard", headers=a_headers).json()["total_sites"] == 3
+
+    # Per-user snapshots & export isolation
+    alice_snap = anon_client.post("/api/v1/backup/snapshots", headers=a_headers)
+    assert alice_snap.status_code == 200
+    assert len(anon_client.get("/api/v1/backup/snapshots", headers=admin_headers).json()) == 0
+    assert len(anon_client.get("/api/v1/backup/snapshots", headers=a_headers).json()) == 1
+
+    admin_export_alice = anon_client.get(f"/api/v1/users/{alice_id}/export", headers=admin_headers)
+    assert admin_export_alice.status_code == 200
+    assert len(admin_export_alice.json()["data"]["sites"]) == 3
+
+    # Admin resets Alice's workspace to clean; admin's stays intact
+    rst = anon_client.post(f"/api/v1/users/{alice_id}/reset-workspace", json={"mode": "clean"}, headers=admin_headers)
+    assert rst.status_code == 200
+    assert anon_client.get("/api/v1/dashboard", headers=a_headers).json()["total_sites"] == 0
+    assert anon_client.get("/api/v1/dashboard", headers=admin_headers).json()["total_sites"] == 1
+
+    # Suspend user -> existing JWT immediately returns 401 and login returns 403
+    assert anon_client.put(f"/api/v1/users/{alice_id}", json={"is_active": False}, headers=admin_headers).status_code == 200
+    assert anon_client.get("/api/v1/auth/me", headers=a_headers).status_code == 401
+    assert anon_client.post("/api/v1/auth/login", json={"username": "alice", "password": "AlicePassword1!"}).status_code == 403
+
+    # Reactivate, upgrade to admin, downgrade back to user, reset password (revokes JWT)
+    assert anon_client.put(f"/api/v1/users/{alice_id}", json={"is_active": True}, headers=admin_headers).status_code == 200
+    a_token2 = anon_client.post("/api/v1/auth/login", json={"username": "alice", "password": "AlicePassword1!"}).json()["access_token"]
+    a_headers2 = {"Authorization": f"Bearer {a_token2}"}
+    assert anon_client.put(f"/api/v1/users/{alice_id}", json={"role": "admin"}, headers=admin_headers).status_code == 200
+    assert anon_client.get("/api/v1/auth/me", headers=a_headers2).status_code == 401
+    assert anon_client.put(f"/api/v1/users/{alice_id}", json={"role": "user"}, headers=admin_headers).status_code == 200
+    a_token3 = anon_client.post("/api/v1/auth/login", json={"username": "alice", "password": "AlicePassword1!"}).json()["access_token"]
+    a_headers3 = {"Authorization": f"Bearer {a_token3}"}
+    assert anon_client.post(f"/api/v1/users/{alice_id}/reset-password", json={"new_password": "ResetPassword9!"}, headers=admin_headers).status_code == 200
+    assert anon_client.get("/api/v1/auth/me", headers=a_headers3).status_code == 401
+    assert anon_client.post("/api/v1/auth/login", json={"username": "alice", "password": "ResetPassword9!"}).status_code == 200
 
     # Last active admin protection (cannot demote/deactivate/delete self)
     admin_id = setup.json()["user"]["id"]
-    assert anon_client.put(f"/api/v1/users/{admin_id}", json={"role": "viewer"}, headers=admin_headers).status_code == 400
+    assert anon_client.put(f"/api/v1/users/{admin_id}", json={"role": "user"}, headers=admin_headers).status_code == 400
     assert anon_client.put(f"/api/v1/users/{admin_id}", json={"is_active": False}, headers=admin_headers).status_code == 400
     assert anon_client.delete(f"/api/v1/users/{admin_id}", headers=admin_headers).status_code == 400
 
-    # Admin can delete viewer
-    assert anon_client.delete(f"/api/v1/users/{viewer_id}", headers=admin_headers).status_code == 204
+    # Enable self-registration toggle -> new user can register
+    assert anon_client.put("/api/v1/users/settings", json={"allow_registration": True}, headers=admin_headers).json()["allow_registration"] is True
+    reg = anon_client.post("/api/v1/auth/register", json={"username": "bob", "password": "BobPassword1!", "seed_mode": "demo"})
+    assert reg.status_code == 201
+    assert reg.json()["user"]["role"] == "user"
+    b_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    assert anon_client.get("/api/v1/dashboard", headers=b_headers).json()["total_sites"] == 2
+    assert anon_client.get("/api/v1/dashboard", headers=admin_headers).json()["total_sites"] == 1
+
+    # Admin deletes Alice and verifies workspace DB file cleanup
+    from pathlib import Path
+    from app.config import settings
+    alice_db = Path(settings.db_path).resolve().parent / "workspaces" / f"user_{alice_id}.db"
+    alice_backups = Path(settings.db_path).resolve().parent / "backups" / f"user_{alice_id}"
+    assert alice_db.exists()
+    assert anon_client.delete(f"/api/v1/users/{alice_id}", headers=admin_headers).status_code == 204
+    assert not alice_db.exists()
+    assert not alice_backups.exists()
 
 
 def test_access_url_normalization_and_roundtrip(client):
